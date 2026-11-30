@@ -1,0 +1,191 @@
+package com.ee.browser.ui.components
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.MenuBook
+import androidx.compose.material.icons.outlined.Computer
+import androidx.compose.material.icons.outlined.Download
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.Shield
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.ee.browser.ui.theme.EeColor
+import com.ee.browser.ui.theme.EeSpacing
+import com.ee.browser.ui.theme.EeTypography
+
+enum class BrowserMenuAction {
+    BookmarksHistory,
+    DesktopUa,
+    Downloads,
+    NightMode,
+    Favorite,
+    AdBlock,
+    Settings,
+    Share,
+    Exit,
+}
+
+data class BrowserMenuItem(
+    val action: BrowserMenuAction,
+    val label: String,
+    val icon: ImageVector,
+)
+
+private val MenuItems = listOf(
+    BrowserMenuItem(BrowserMenuAction.BookmarksHistory, "书签/历史", Icons.AutoMirrored.Outlined.MenuBook),
+    BrowserMenuItem(BrowserMenuAction.DesktopUa, "桌面/PC切换", Icons.Outlined.Computer),
+    BrowserMenuItem(BrowserMenuAction.Downloads, "下载", Icons.Outlined.Download),
+    BrowserMenuItem(BrowserMenuAction.AdBlock, "Adblock", Icons.Outlined.Shield),
+    BrowserMenuItem(BrowserMenuAction.Settings, "设置", Icons.Outlined.Settings),
+)
+
+private val DrawerTopShape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp)
+
+/**
+ * Menu grid drawer over content only.
+ * Bottom actions reuse [BottomToolbar] Menu mode — not duplicated here.
+ */
+@Composable
+fun BrowserMenuDrawer(
+    visible: Boolean,
+    onDismissRequest: () -> Unit,
+    onAction: (BrowserMenuAction) -> Unit,
+) {
+    AnimatedVisibility(
+        visible = visible,
+        enter = fadeIn(tween(180)),
+        exit = fadeOut(tween(160)),
+        modifier = Modifier.fillMaxSize(),
+    ) {
+        Box(modifier = Modifier.fillMaxSize()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.45f))
+                    .clickable(
+                        indication = null,
+                        interactionSource = remember { MutableInteractionSource() },
+                        onClick = onDismissRequest,
+                    ),
+            )
+
+            AnimatedVisibility(
+                visible = visible,
+                enter = slideInVertically(tween(220)) { it },
+                exit = slideOutVertically(tween(180)) { it },
+                modifier = Modifier.align(Alignment.BottomCenter),
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(DrawerTopShape)
+                        .background(EeColor.SurfaceContainerLowest)
+                        .clickable(
+                            indication = null,
+                            interactionSource = remember { MutableInteractionSource() },
+                            onClick = {},
+                        )
+                        .padding(horizontal = 20.dp)
+                        .padding(top = EeSpacing.Sm, bottom = EeSpacing.Lg),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = EeSpacing.Xs, bottom = EeSpacing.Md),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Spacer(
+                            modifier = Modifier
+                                .width(36.dp)
+                                .height(4.dp)
+                                .background(EeColor.HairlineStrong, RoundedCornerShape(2.dp)),
+                        )
+                    }
+
+                    val rows = MenuItems.chunked(5)
+                    rows.forEach { row ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = EeSpacing.Sm),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            row.forEach { item ->
+                                MenuGridCell(
+                                    item = item,
+                                    onClick = {
+                                        onAction(item.action)
+                                        onDismissRequest()
+                                    },
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
+                            repeat(5 - row.size) {
+                                Spacer(modifier = Modifier.weight(1f))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MenuGridCell(
+    item: BrowserMenuItem,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier
+            .clickable(onClick = onClick)
+            .padding(vertical = EeSpacing.Xs),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        BrowserIcon(
+            imageVector = item.icon,
+            contentDescription = item.label,
+            tint = EeColor.TextPrimary,
+            size = 24.dp,
+        )
+        Text(
+            text = item.label,
+            style = EeTypography.labelMedium.copy(
+                fontSize = 11.sp,
+                color = EeColor.OnSurfaceVariant,
+            ),
+            textAlign = TextAlign.Center,
+            maxLines = 1,
+        )
+    }
+}
