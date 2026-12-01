@@ -6,17 +6,32 @@ import android.os.Build
 import android.webkit.SslErrorHandler
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import com.ee.browser.core.security.SslState
+import java.io.ByteArrayInputStream
 
 class EeWebViewClient(
     private val tabId: String,
     private val onEvent: (WebViewEvent) -> Unit,
+    private val shouldBlock: (android.net.Uri) -> Boolean = { false },
+    private val onPageReady: (WebView, String) -> Unit = { _, _ -> },
 ) : WebViewClient() {
 
     override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
         return false
+    }
+
+    override fun shouldInterceptRequest(
+        view: WebView?,
+        request: WebResourceRequest?,
+    ): WebResourceResponse? {
+        val uri = request?.url ?: return super.shouldInterceptRequest(view, request)
+        if (shouldBlock(uri)) {
+            return EMPTY_RESPONSE
+        }
+        return super.shouldInterceptRequest(view, request)
     }
 
     override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
@@ -42,6 +57,9 @@ class EeWebViewClient(
                 sslState = sslFromUrl(u),
             ),
         )
+        if (view != null) {
+            onPageReady(view, u)
+        }
     }
 
     override fun onReceivedError(
@@ -82,7 +100,6 @@ class EeWebViewClient(
     }
 
     override fun onReceivedSslError(view: WebView?, handler: SslErrorHandler?, error: SslError?) {
-        // Do not proceed blindly; surface insecure state and cancel.
         handler?.cancel()
         onEvent(
             WebViewEvent.Error(
@@ -101,5 +118,13 @@ class EeWebViewClient(
         url.startsWith("https://") -> SslState.Secure
         url.startsWith("http://") -> SslState.Insecure
         else -> SslState.None
+    }
+
+    companion object {
+        private val EMPTY_RESPONSE = WebResourceResponse(
+            "text/plain",
+            "utf-8",
+            ByteArrayInputStream(ByteArray(0)),
+        )
     }
 }

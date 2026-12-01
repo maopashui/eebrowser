@@ -24,6 +24,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.MenuBook
 import androidx.compose.material.icons.outlined.Computer
 import androidx.compose.material.icons.outlined.Download
+import androidx.compose.material.icons.outlined.PhoneAndroid
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material3.Text
@@ -59,9 +60,17 @@ data class BrowserMenuItem(
     val icon: ImageVector,
 )
 
-private val MenuItems = listOf(
+/**
+ * Menu grid items. UA cell shows the *target* mode:
+ * desktop active → phone icon (“手机版”); otherwise computer (“桌面版”).
+ */
+private fun menuItems(isDesktopUa: Boolean): List<BrowserMenuItem> = listOf(
     BrowserMenuItem(BrowserMenuAction.BookmarksHistory, "书签/历史", Icons.AutoMirrored.Outlined.MenuBook),
-    BrowserMenuItem(BrowserMenuAction.DesktopUa, "桌面/PC切换", Icons.Outlined.Computer),
+    BrowserMenuItem(
+        action = BrowserMenuAction.DesktopUa,
+        label = if (isDesktopUa) "手机版" else "桌面版",
+        icon = if (isDesktopUa) Icons.Outlined.PhoneAndroid else Icons.Outlined.Computer,
+    ),
     BrowserMenuItem(BrowserMenuAction.Downloads, "下载", Icons.Outlined.Download),
     BrowserMenuItem(BrowserMenuAction.AdBlock, "Adblock", Icons.Outlined.Shield),
     BrowserMenuItem(BrowserMenuAction.Settings, "设置", Icons.Outlined.Settings),
@@ -78,6 +87,7 @@ fun BrowserMenuDrawer(
     visible: Boolean,
     onDismissRequest: () -> Unit,
     onAction: (BrowserMenuAction) -> Unit,
+    isDesktopUa: Boolean = false,
 ) {
     AnimatedVisibility(
         visible = visible,
@@ -130,7 +140,7 @@ fun BrowserMenuDrawer(
                         )
                     }
 
-                    val rows = MenuItems.chunked(5)
+                    val rows = menuItems(isDesktopUa).chunked(5)
                     rows.forEach { row ->
                         Row(
                             modifier = Modifier

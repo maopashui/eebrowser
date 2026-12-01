@@ -18,6 +18,7 @@ import androidx.compose.material.icons.automirrored.outlined.ArrowForward
 import androidx.compose.material.icons.automirrored.outlined.ExitToApp
 import androidx.compose.material.icons.outlined.DarkMode
 import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.LightMode
 import androidx.compose.material.icons.outlined.Menu
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.StarOutline
@@ -51,6 +52,7 @@ sealed interface BottomToolbarMode {
     ) : BottomToolbarMode
 
     data class Menu(
+        val isNightMode: Boolean = false,
         val onFavorite: () -> Unit,
         val onShare: () -> Unit,
         val onNightMode: () -> Unit,
@@ -142,9 +144,10 @@ private fun MenuSlots(mode: BottomToolbarMode.Menu) {
         contentDescription = "分享",
         onClick = mode.onShare,
     )
+    // Show target appearance: night on → sun (“日间”); night off → moon (“夜间”).
     ToolbarIcon(
-        imageVector = Icons.Outlined.DarkMode,
-        contentDescription = "夜间模式",
+        imageVector = if (mode.isNightMode) Icons.Outlined.LightMode else Icons.Outlined.DarkMode,
+        contentDescription = if (mode.isNightMode) "日间模式" else "夜间模式",
         onClick = mode.onNightMode,
     )
     ToolbarIcon(

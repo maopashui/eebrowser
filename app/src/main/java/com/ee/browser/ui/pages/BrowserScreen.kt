@@ -1,6 +1,8 @@
 package com.ee.browser.ui.pages
 
 import android.app.Activity
+import android.content.Intent
+import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -13,18 +15,36 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
-import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import com.ee.browser.core.security.SslState
 import com.ee.browser.core.webview.TabWebState
 import com.ee.browser.core.webview.WebViewManager
+import com.ee.browser.data.db.EeDatabase
+import com.ee.browser.data.preferences.BrowserSettings
+import com.ee.browser.data.preferences.BrowserSettingsStore
+import com.ee.browser.data.preferences.SearchEngineStore
+import com.ee.browser.data.preferences.TabSnapshotStore
+import com.ee.browser.feature.adblock.AdBlockEngine
+import com.ee.browser.feature.bookmark.BookmarkRepository
+import com.ee.browser.feature.bookmark.glyphForTitle
+import com.ee.browser.feature.download.DownloadCoordinator
+import com.ee.browser.feature.download.DownloadRepository
+import com.ee.browser.feature.history.HistoryRepository
+import com.ee.browser.feature.night.NightModeController
+import com.ee.browser.feature.privacy.PrivacySessionManager
+import com.ee.browser.feature.search.SearchEngine
+import com.ee.browser.feature.tabs.TabManager
+import com.ee.browser.feature.ua.UaManager
+import com.ee.browser.feature.ua.UaMode
 import com.ee.browser.ui.components.AddressBar
 import com.ee.browser.ui.components.BottomToolbar
 import com.ee.browser.ui.components.BottomToolbarMode
@@ -38,115 +58,318 @@ import com.ee.browser.ui.components.TabSwitcherDrawer
 import com.ee.browser.ui.components.WebViewHost
 import com.ee.browser.ui.theme.EeColor
 import com.ee.browser.ui.theme.EeSpacing
+import com.ee.browser.ui.theme.EeTheme
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 
-/**
- * Browser chrome + WebView core (phase 3).
- * Navigation goes through [WebViewManager] / BrowserController only.
- */
+private enum class OverlayPanel {
+    None,
+    Library,
+    Downloads,
+    Settings,
+}
+
 @Composable
 fun BrowserScreen(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
+    val settingsStore = remember { BrowserSettingsStore(context) }
+    val settings by settingsStore.settings.collectAsState(initial = BrowserSettings())
+
+    EeTheme(darkTheme = settings.uiNightMode) {
+        BrowserScreenContent(
+            modifier = modifier,
+            settings = settings,
+            settingsStore = settingsStore,
+        )
+    }
+}
+
+@Composable
+private fun BrowserScreenContent(
+    modifier: Modifier,
+    settings: BrowserSettings,
+    settingsStore: BrowserSettingsStore,
+) {
+    val context = LocalContext.current
     val activity = context as? Activity
+    val scope = rememberCoroutineScope()
 
     var isEditing by remember { mutableStateOf(false) }
     var editText by remember { mutableStateOf("") }
     var showMenu by remember { mutableStateOf(false) }
     var showExitConfirm by remember { mutableStateOf(false) }
     var showTabs by remember { mutableStateOf(false) }
-    var selectedTabId by remember { mutableStateOf("n1") }
-    var tabSeq by remember { mutableIntStateOf(2) }
+    var tabsReady by remember { mutableStateOf(false) }
+    var overlay by remember { mutableStateOf(OverlayPanel.None) }
+    var libraryTab by remember { mutableStateOf(LibraryTab.Bookmarks) }
+    var showSearchPicker by remember { mutableStateOf(false) }
 
-    val tabs = remember {
-        mutableStateListOf(
-            TabListItem(id = "n1", title = "主页", isPrivate = false),
-        )
-    }
+    val db = remember { EeDatabase.get(context) }
+    val bookmarkRepository = remember { BookmarkRepository(db.bookmarkDao()) }
+    val historyRepository = remember { HistoryRepository(db.historyDao()) }
+    val downloadRepository = remember { DownloadRepository(db.downloadDao()) }
+    val searchEngineStore = remember { SearchEngineStore(context) }
+    val uaManager = remember { UaManager(context) }
+    val adBlockEngine = remember { AdBlockEngine(context) }
+    val nightModeController = remember { NightModeController() }
+    val tabManager = remember { TabManager() }
+    val tabSnapshotStore = remember { TabSnapshotStore(context) }
     val webStates = remember { mutableStateMapOf<String, TabWebState>() }
 
-    val webViewManager = remember {
-        WebViewManager(context) { state ->
-            webStates[state.tabId] = state
-            val index = tabs.indexOfFirst { it.id == state.tabId }
-            if (index >= 0 && state.title.isNotBlank() && !state.isHome) {
-                tabs[index] = tabs[index].copy(title = state.title)
-            } else if (index >= 0 && state.isHome) {
-                tabs[index] = tabs[index].copy(
-                    title = if (tabs[index].isPrivate) "无痕标签页" else "主页",
-                )
-            }
-        }
+    val downloadCoordinator = remember {
+        DownloadCoordinator(context, downloadRepository, scope)
     }
 
-    DisposableEffect(Unit) {
-        webViewManager.ensureTab("n1", isPrivate = false)
-        webViewManager.setActiveTab("n1")
-        onDispose { webViewManager.destroyAll() }
+    val webViewManager = remember {
+        WebViewManager(
+            context = context,
+            onStateChanged = { state ->
+                webStates[state.tabId] = state
+                val title = when {
+                    state.isHome -> null
+                    state.title.isNotBlank() -> state.title
+                    else -> null
+                }
+                tabManager.updateMeta(
+                    id = state.tabId,
+                    title = when {
+                        state.isHome -> {
+                            val private =
+                                tabManager.tabs.value.find { it.id == state.tabId }?.isPrivate == true
+                            if (private) "无痕标签页" else "主页"
+                        }
+                        else -> title
+                    },
+                    url = state.url,
+                    isHome = state.isHome,
+                )
+            },
+            uaManager = uaManager,
+            adBlockEngine = adBlockEngine,
+            nightModeController = nightModeController,
+        )
+    }
+    val privacySessionManager = remember { PrivacySessionManager(webViewManager) }
+
+    LaunchedEffect(settings.pageNightMode) {
+        nightModeController.pageNightEnabled = settings.pageNightMode
+        webViewManager.reapplyPageNightToAll()
+    }
+    LaunchedEffect(settings.adBlockEnabled) {
+        adBlockEngine.enabled = settings.adBlockEnabled
+        if (settings.adBlockEnabled) adBlockEngine.ensureLoaded()
+    }
+
+    LaunchedEffect(Unit) {
+        webViewManager.onDownloadRequested = { url, ua, disposition, mime, length ->
+            downloadCoordinator.enqueue(url, ua, disposition, mime, length)
+            Toast.makeText(context, "已开始下载", Toast.LENGTH_SHORT).show()
+        }
+        downloadCoordinator.refreshAll()
+        bookmarkRepository.ensureDefaults()
+        adBlockEngine.ensureLoaded()
+    }
+
+    val tabs by tabManager.tabs.collectAsState()
+    val selectedTabId by tabManager.activeTabId.collectAsState()
+    val searchEngine by searchEngineStore.engine.collectAsState(initial = SearchEngine.Bing)
+    val shortcuts by bookmarkRepository.shortcuts.collectAsState(initial = emptyList())
+    val bookmarks by bookmarkRepository.bookmarks.collectAsState(initial = emptyList())
+    val history by historyRepository.entries.collectAsState(initial = emptyList())
+    val downloads by downloadRepository.downloads.collectAsState(initial = emptyList())
+
+    LaunchedEffect(settings.uaMode, settings.customUa, tabs) {
+        uaManager.update(settings.uaMode, settings.customUa)
+        webViewManager.reapplyUserAgents(tabs.associate { it.id to it.useDesktopUa })
     }
 
     val currentTab = tabs.find { it.id == selectedTabId }
     val currentState = webStates[selectedTabId]
         ?: TabWebState(tabId = selectedTabId, isPrivate = currentTab?.isPrivate == true)
-    val visibleTabs = tabs.map { it.copy(isSelected = it.id == selectedTabId) }
-    val activeWebView = if (!currentState.isHome && currentState.errorMessage == null) {
-        webViewManager.getWebView(selectedTabId)
-            ?: if (currentState.url.isNotBlank()) {
-                webViewManager.obtainWebView(selectedTabId, currentTab?.isPrivate == true)
-            } else {
-                null
+    val visibleTabs = tabs.map {
+        TabListItem(
+            id = it.id,
+            title = it.title,
+            isPrivate = it.isPrivate,
+            isSelected = it.id == selectedTabId,
+        )
+    }
+    val homeShortcuts = shortcuts.map {
+        ShortcutBookmark(
+            id = it.id.toString(),
+            title = it.title,
+            url = it.url,
+            glyph = glyphForTitle(it.title),
+        )
+    }
+
+    LaunchedEffect(Unit) {
+        val session = tabSnapshotStore.session.first()
+        if (session.tabs.isNotEmpty()) {
+            tabManager.replaceAll(session)
+        }
+        webViewManager.reapplyUserAgents(
+            tabManager.tabs.value.associate { it.id to it.useDesktopUa },
+        )
+        val active = tabManager.activeTab
+        if (active != null) {
+            webViewManager.ensureTab(active.id, active.isPrivate)
+            webViewManager.setActiveTab(active.id)
+            if (!active.isHome && active.url.isNotBlank()) {
+                webViewManager.obtainWebView(
+                    tabId = active.id,
+                    isPrivate = active.isPrivate,
+                    useDesktopUa = active.useDesktopUa,
+                )
+                webViewManager.loadUrl(active.url, searchEngine.queryTemplate)
             }
-    } else {
-        webViewManager.getWebView(selectedTabId)?.takeIf { !currentState.isHome && currentState.errorMessage == null }
+        }
+        tabsReady = true
+    }
+
+    LaunchedEffect(tabs, selectedTabId, tabsReady) {
+        if (!tabsReady) return@LaunchedEffect
+        tabSnapshotStore.save(tabManager.snapshotSession())
+    }
+
+    LaunchedEffect(
+        currentState.url,
+        currentState.title,
+        currentState.isLoading,
+        currentState.isHome,
+        currentTab?.isPrivate,
+    ) {
+        if (!tabsReady) return@LaunchedEffect
+        if (currentTab?.isPrivate == true) return@LaunchedEffect
+        if (currentState.isHome || currentState.isLoading) return@LaunchedEffect
+        if (currentState.url.isBlank()) return@LaunchedEffect
+        historyRepository.record(
+            title = currentState.title.ifBlank { currentState.url },
+            url = currentState.url,
+        )
+    }
+
+    DisposableEffect(Unit) {
+        onDispose { webViewManager.destroyAll() }
+    }
+
+    fun disposeTabResources(id: String, isPrivate: Boolean) {
+        if (isPrivate) {
+            privacySessionManager.onPrivateTabClosed(id)
+        } else {
+            webViewManager.destroyTab(id)
+        }
+        webStates.remove(id)
     }
 
     fun selectTab(id: String) {
-        val tab = tabs.find { it.id == id } ?: return
-        selectedTabId = id
-        webViewManager.ensureTab(id, tab.isPrivate)
-        webViewManager.setActiveTab(id)
+        val tab = tabManager.select(id) ?: return
+        webViewManager.ensureTab(tab.id, tab.isPrivate)
+        webViewManager.setActiveTab(tab.id)
+        if (!tab.isHome && tab.url.isNotBlank() && webViewManager.getWebView(tab.id) == null) {
+            webViewManager.loadUrl(tab.url, searchEngine.queryTemplate)
+        }
         isEditing = false
     }
 
     fun navigate(raw: String) {
-        val tab = tabs.find { it.id == selectedTabId } ?: return
+        val tab = tabManager.activeTab ?: return
         webViewManager.ensureTab(tab.id, tab.isPrivate)
         webViewManager.setActiveTab(tab.id)
-        webViewManager.loadUrl(raw)
+        webViewManager.loadUrl(raw, searchEngine.queryTemplate)
         isEditing = false
         showTabs = false
+        overlay = OverlayPanel.None
     }
 
     fun createTab(private: Boolean) {
-        val id = if (private) "p${tabSeq++}" else "n${tabSeq++}"
-        tabs.add(
-            TabListItem(
-                id = id,
-                title = if (private) "无痕标签页" else "新标签页",
-                isPrivate = private,
-            ),
+        val result = tabManager.create(
+            private = private,
+            useDesktopUa = settings.uaMode == UaMode.Desktop,
         )
-        webViewManager.ensureTab(id, private)
-        selectedTabId = id
-        webViewManager.setActiveTab(id)
+        result.evictedIds.forEach { (id, wasPrivate) ->
+            disposeTabResources(id, wasPrivate)
+        }
+        webViewManager.ensureTab(result.tab.id, result.tab.isPrivate)
+        webViewManager.setActiveTab(result.tab.id)
         webViewManager.goHome()
         showTabs = false
         isEditing = false
     }
 
+    fun toggleCurrentTabDesktopUa() {
+        val tabId = selectedTabId
+        val next = tabManager.toggleDesktopUa(tabId) ?: return
+        webViewManager.ensureTab(tabId, currentTab?.isPrivate == true)
+        webViewManager.setActiveTab(tabId)
+        // Ensure WebView exists so UA can be applied even from home.
+        webViewManager.obtainWebView(
+            tabId = tabId,
+            isPrivate = currentTab?.isPrivate == true,
+            useDesktopUa = next,
+        )
+        webViewManager.applyUserAgent(tabId, next)
+        val state = webStates[tabId]
+        if (state != null && !state.isHome && state.url.isNotBlank()) {
+            webViewManager.reload()
+        }
+        Toast.makeText(
+            context,
+            if (next) "当前标签：桌面版" else "当前标签：手机版",
+            Toast.LENGTH_SHORT,
+        ).show()
+    }
+
     fun closeTab(id: String) {
-        val index = tabs.indexOfFirst { it.id == id }
-        if (index < 0) return
-        tabs.removeAt(index)
-        webViewManager.destroyTab(id)
-        webStates.remove(id)
-        if (tabs.isEmpty()) {
-            createTab(private = false)
+        val closed = tabManager.close(id)
+        closed.forEach { (closedId, isPrivate) ->
+            disposeTabResources(closedId, isPrivate)
+        }
+        val active = tabManager.activeTab ?: return
+        webViewManager.ensureTab(active.id, active.isPrivate)
+        webViewManager.setActiveTab(active.id)
+    }
+
+    fun closeAllTabs() {
+        val closed = tabManager.closeAll()
+        closed.forEach { (closedId, isPrivate) ->
+            disposeTabResources(closedId, isPrivate)
+        }
+        val active = tabManager.activeTab ?: return
+        webViewManager.ensureTab(active.id, active.isPrivate)
+        webViewManager.setActiveTab(active.id)
+        webViewManager.goHome()
+    }
+
+    fun addFavorite() {
+        val url = currentState.url
+        if (url.isBlank() || currentState.isHome) {
+            Toast.makeText(context, "当前页无法收藏", Toast.LENGTH_SHORT).show()
             return
         }
-        if (selectedTabId == id) {
-            selectTab(tabs.last().id)
+        scope.launch {
+            bookmarkRepository.addOrUpdate(
+                title = currentState.title.ifBlank { url },
+                url = url,
+            )
+            Toast.makeText(context, "已添加书签", Toast.LENGTH_SHORT).show()
         }
+    }
+
+    fun shareCurrent() {
+        val url = currentState.url
+        if (url.isBlank()) {
+            Toast.makeText(context, "当前页无法分享", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val send = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_TEXT, url)
+            putExtra(Intent.EXTRA_SUBJECT, currentState.title)
+        }
+        context.startActivity(Intent.createChooser(send, "分享"))
     }
 
     Column(
@@ -155,33 +378,35 @@ fun BrowserScreen(
             .background(EeColor.Background)
             .windowInsetsPadding(WindowInsets.statusBars),
     ) {
-        AddressBar(
-            title = when {
-                currentState.isHome -> if (currentTab?.isPrivate == true) "无痕标签页" else "主页"
-                else -> currentState.title.ifBlank { currentState.url }
-            },
-            url = currentState.url,
-            isEditing = isEditing,
-            editText = editText,
-            sslState = when (currentState.sslState) {
-                SslState.Secure -> SslDisplayState.Secure
-                SslState.Insecure -> SslDisplayState.Insecure
-                SslState.None -> SslDisplayState.None
-            },
-            isLoading = currentState.isLoading,
-            loadingProgress = currentState.progress,
-            onStartEdit = {
-                isEditing = true
-                editText = currentState.url
-            },
-            onEditTextChange = { editText = it },
-            onSubmit = { navigate(it) },
-            onCancelEdit = { isEditing = false },
-            onReload = { webViewManager.reload() },
-            onStopLoading = { webViewManager.stopLoading() },
-            onSearchEngineClick = {},
-        )
-        HorizontalDivider(thickness = EeSpacing.Hairline, color = EeColor.Hairline)
+        if (overlay == OverlayPanel.None) {
+            AddressBar(
+                title = when {
+                    currentState.isHome -> if (currentTab?.isPrivate == true) "无痕标签页" else "主页"
+                    else -> currentState.title.ifBlank { currentState.url }
+                },
+                url = currentState.url,
+                isEditing = isEditing,
+                editText = editText,
+                sslState = when (currentState.sslState) {
+                    SslState.Secure -> SslDisplayState.Secure
+                    SslState.Insecure -> SslDisplayState.Insecure
+                    SslState.None -> SslDisplayState.None
+                },
+                isLoading = currentState.isLoading,
+                loadingProgress = currentState.progress,
+                onStartEdit = {
+                    isEditing = true
+                    editText = currentState.url
+                },
+                onEditTextChange = { editText = it },
+                onSubmit = { navigate(it) },
+                onCancelEdit = { isEditing = false },
+                onReload = { webViewManager.reload() },
+                onStopLoading = { webViewManager.stopLoading() },
+                onSearchEngineClick = { showSearchPicker = true },
+            )
+            HorizontalDivider(thickness = EeSpacing.Hairline, color = EeColor.Hairline)
+        }
 
         Box(
             modifier = Modifier
@@ -189,112 +414,252 @@ fun BrowserScreen(
                 .fillMaxWidth()
                 .background(EeColor.SurfaceContainerLowest),
         ) {
-            when {
-                currentState.errorMessage != null -> {
-                    ErrorPage(
-                        message = currentState.errorMessage.orEmpty(),
-                        onRetry = {
-                            val url = currentState.url
-                            if (url.isNotBlank()) webViewManager.loadUrl(url) else webViewManager.reload()
+            when (overlay) {
+                OverlayPanel.Library -> {
+                    BookmarksHistoryPanel(
+                        tab = libraryTab,
+                        bookmarks = bookmarks,
+                        history = history,
+                        onTabChange = { libraryTab = it },
+                        onClose = { overlay = OverlayPanel.None },
+                        onOpenUrl = { navigate(it) },
+                        onDeleteBookmark = { id ->
+                            scope.launch { bookmarkRepository.delete(id) }
+                        },
+                        onToggleShortcut = { id, enabled ->
+                            scope.launch { bookmarkRepository.setShortcut(id, enabled) }
+                        },
+                        onEditBookmark = { id, title, url ->
+                            scope.launch { bookmarkRepository.update(id, title, url) }
+                        },
+                        onDeleteHistory = { id ->
+                            scope.launch { historyRepository.delete(id) }
+                        },
+                        onClearHistory = {
+                            scope.launch { historyRepository.clear() }
                         },
                     )
                 }
-                currentState.isHome -> {
-                    HomePage(
-                        shortcuts = DefaultHomeShortcuts,
-                        onSearchClick = {
-                            isEditing = true
-                            editText = ""
+                OverlayPanel.Downloads -> {
+                    DownloadsPanel(
+                        downloads = downloads,
+                        onClose = { overlay = OverlayPanel.None },
+                        onCancel = { systemId -> downloadCoordinator.cancel(systemId) },
+                        onDelete = { id ->
+                            scope.launch { downloadRepository.delete(id) }
                         },
-                        onShortcutClick = { navigate(it.url) },
+                        onClear = {
+                            scope.launch { downloadRepository.clear() }
+                        },
                     )
                 }
-                else -> {
-                    val webView = webViewManager.obtainWebView(
-                        selectedTabId,
-                        currentTab?.isPrivate == true,
+                OverlayPanel.Settings -> {
+                    SettingsPanel(
+                        settings = settings,
+                        adRuleCount = adBlockEngine.ruleCount(),
+                        multiProfileSupported = privacySessionManager.multiProfileSupported,
+                        onBack = { overlay = OverlayPanel.None },
+                        onUaMode = { mode ->
+                            scope.launch {
+                                settingsStore.setUaMode(mode)
+                                Toast.makeText(context, "UA：${mode.label}", Toast.LENGTH_SHORT).show()
+                            }
+                        },
+                        onCustomUa = { value ->
+                            scope.launch { settingsStore.setCustomUa(value) }
+                        },
+                        onUiNight = { enabled ->
+                            scope.launch { settingsStore.setUiNightMode(enabled) }
+                        },
+                        onPageNight = { enabled ->
+                            scope.launch { settingsStore.setPageNightMode(enabled) }
+                        },
+                        onAdBlock = { enabled ->
+                            scope.launch {
+                                settingsStore.setAdBlockEnabled(enabled)
+                                Toast.makeText(
+                                    context,
+                                    if (enabled) "广告过滤已开启" else "广告过滤已关闭",
+                                    Toast.LENGTH_SHORT,
+                                ).show()
+                            }
+                        },
+                        onReloadAdRules = {
+                            adBlockEngine.reloadRules()
+                            Toast.makeText(
+                                context,
+                                "已加载 ${adBlockEngine.ruleCount()} 条规则",
+                                Toast.LENGTH_SHORT,
+                            ).show()
+                        },
                     )
-                    WebViewHost(
-                        webView = webView,
-                        modifier = Modifier.fillMaxSize(),
+                }
+                OverlayPanel.None -> {
+                    when {
+                        currentState.errorMessage != null -> {
+                            ErrorPage(
+                                message = currentState.errorMessage.orEmpty(),
+                                onRetry = {
+                                    val url = currentState.url
+                                    if (url.isNotBlank()) {
+                                        webViewManager.loadUrl(url, searchEngine.queryTemplate)
+                                    } else {
+                                        webViewManager.reload()
+                                    }
+                                },
+                            )
+                        }
+                        currentState.isHome -> {
+                            HomePage(
+                                shortcuts = homeShortcuts,
+                                onSearchClick = {
+                                    isEditing = true
+                                    editText = ""
+                                },
+                                onShortcutClick = { navigate(it.url) },
+                            )
+                        }
+                        else -> {
+                            val webView = webViewManager.obtainWebView(
+                                tabId = selectedTabId,
+                                isPrivate = currentTab?.isPrivate == true,
+                                useDesktopUa = currentTab?.useDesktopUa == true,
+                            )
+                            WebViewHost(
+                                webView = webView,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        }
+                    }
+
+                    TabSwitcherDrawer(
+                        visible = showTabs,
+                        tabs = visibleTabs,
+                        onDismissRequest = { showTabs = false },
+                        onSelectTab = {
+                            selectTab(it)
+                            showTabs = false
+                        },
+                        onCloseTab = { closeTab(it) },
+                        onCloseAll = { closeAllTabs() },
+                        onNewPrivateTab = { createTab(private = true) },
+                        onNewTab = { createTab(private = false) },
+                    )
+
+                    BrowserMenuDrawer(
+                        visible = showMenu,
+                        isDesktopUa = currentTab?.useDesktopUa == true,
+                        onDismissRequest = { showMenu = false },
+                        onAction = { action ->
+                            showMenu = false
+                            when (action) {
+                                BrowserMenuAction.BookmarksHistory -> {
+                                    libraryTab = LibraryTab.Bookmarks
+                                    overlay = OverlayPanel.Library
+                                }
+                                BrowserMenuAction.Downloads -> {
+                                    overlay = OverlayPanel.Downloads
+                                    scope.launch { downloadCoordinator.refreshAll() }
+                                }
+                                BrowserMenuAction.DesktopUa -> {
+                                    toggleCurrentTabDesktopUa()
+                                }
+                                BrowserMenuAction.AdBlock -> {
+                                    scope.launch {
+                                        settingsStore.toggleAdBlock(settings.adBlockEnabled)
+                                        Toast.makeText(
+                                            context,
+                                            if (!settings.adBlockEnabled) {
+                                                "广告过滤已开启"
+                                            } else {
+                                                "广告过滤已关闭"
+                                            },
+                                            Toast.LENGTH_SHORT,
+                                        ).show()
+                                    }
+                                }
+                                BrowserMenuAction.Settings -> {
+                                    overlay = OverlayPanel.Settings
+                                }
+                                BrowserMenuAction.Favorite -> addFavorite()
+                                BrowserMenuAction.NightMode -> {
+                                    scope.launch {
+                                        settingsStore.toggleUiNightMode(settings.uiNightMode)
+                                    }
+                                }
+                                BrowserMenuAction.Share -> shareCurrent()
+                                BrowserMenuAction.Exit -> showExitConfirm = true
+                            }
+                        },
                     )
                 }
             }
-
-            TabSwitcherDrawer(
-                visible = showTabs,
-                tabs = visibleTabs,
-                onDismissRequest = { showTabs = false },
-                onSelectTab = {
-                    selectTab(it)
-                    showTabs = false
-                },
-                onCloseTab = { closeTab(it) },
-                onCloseAll = {
-                    tabs.map { it.id }.toList().forEach { id ->
-                        webViewManager.destroyTab(id)
-                        webStates.remove(id)
-                    }
-                    tabs.clear()
-                    createTab(private = false)
-                },
-                onNewPrivateTab = { createTab(private = true) },
-                onNewTab = { createTab(private = false) },
-            )
-
-            BrowserMenuDrawer(
-                visible = showMenu,
-                onDismissRequest = { showMenu = false },
-                onAction = { action ->
-                    when (action) {
-                        BrowserMenuAction.Exit -> showExitConfirm = true
-                        else -> Unit
-                    }
-                },
-            )
         }
 
-        HorizontalDivider(thickness = EeSpacing.Hairline, color = EeColor.Hairline)
-        BottomToolbar(
-            mode = if (showMenu) {
-                BottomToolbarMode.Menu(
-                    onFavorite = { showMenu = false },
-                    onShare = { showMenu = false },
-                    onNightMode = { showMenu = false },
-                    onExit = {
-                        showMenu = false
-                        showExitConfirm = true
-                    },
-                    onCloseMenu = { showMenu = false },
-                )
-            } else {
-                BottomToolbarMode.Browse(
-                    canGoBack = currentState.canGoBack,
-                    canGoForward = currentState.canGoForward,
-                    tabCount = tabs.size.coerceAtLeast(1),
-                    onBack = {
-                        if (!webViewManager.goBack() && !currentState.isHome) {
-                            // stay
-                        }
-                    },
-                    onForward = { webViewManager.goForward() },
-                    onHome = {
-                        showTabs = false
-                        webViewManager.setActiveTab(selectedTabId)
-                        webViewManager.goHome()
-                        isEditing = false
-                    },
-                    onTabs = {
-                        showMenu = false
-                        showTabs = !showTabs
-                    },
-                    onMenu = {
-                        showTabs = false
-                        showMenu = true
-                    },
-                )
+        if (overlay == OverlayPanel.None) {
+            HorizontalDivider(thickness = EeSpacing.Hairline, color = EeColor.Hairline)
+            BottomToolbar(
+                mode = if (showMenu) {
+                    BottomToolbarMode.Menu(
+                        isNightMode = settings.uiNightMode,
+                        onFavorite = {
+                            showMenu = false
+                            addFavorite()
+                        },
+                        onShare = {
+                            showMenu = false
+                            shareCurrent()
+                        },
+                        onNightMode = {
+                            showMenu = false
+                            scope.launch {
+                                settingsStore.toggleUiNightMode(settings.uiNightMode)
+                            }
+                        },
+                        onExit = {
+                            showMenu = false
+                            showExitConfirm = true
+                        },
+                        onCloseMenu = { showMenu = false },
+                    )
+                } else {
+                    BottomToolbarMode.Browse(
+                        canGoBack = currentState.canGoBack,
+                        canGoForward = currentState.canGoForward,
+                        tabCount = tabs.size.coerceAtLeast(1),
+                        onBack = { webViewManager.goBack() },
+                        onForward = { webViewManager.goForward() },
+                        onHome = {
+                            showTabs = false
+                            webViewManager.setActiveTab(selectedTabId)
+                            webViewManager.goHome()
+                            isEditing = false
+                        },
+                        onTabs = {
+                            showMenu = false
+                            showTabs = !showTabs
+                        },
+                        onMenu = {
+                            showTabs = false
+                            showMenu = true
+                        },
+                    )
+                },
+                modifier = Modifier.windowInsetsPadding(WindowInsets.navigationBars),
+            )
+        }
+    }
+
+    if (showSearchPicker) {
+        SearchEnginePickerDialog(
+            current = searchEngine,
+            onSelect = { engine ->
+                scope.launch {
+                    searchEngineStore.setEngine(engine)
+                    Toast.makeText(context, "搜索引擎：${engine.label}", Toast.LENGTH_SHORT).show()
+                }
             },
-            modifier = Modifier.windowInsetsPadding(WindowInsets.navigationBars),
+            onDismiss = { showSearchPicker = false },
         )
     }
 
@@ -307,7 +672,10 @@ fun BrowserScreen(
             confirmDestructive = true,
             onConfirm = {
                 showExitConfirm = false
-                activity?.finish()
+                scope.launch {
+                    tabSnapshotStore.save(tabManager.snapshotSession())
+                    activity?.finish()
+                }
             },
             onDismiss = { showExitConfirm = false },
         )

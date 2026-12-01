@@ -9,6 +9,9 @@ import android.webkit.WebView
 import com.ee.browser.core.navigation.BrowserController
 import com.ee.browser.core.navigation.UrlRouter
 import com.ee.browser.core.security.SslState
+import com.ee.browser.feature.adblock.AdBlockEngine
+import com.ee.browser.feature.night.NightModeController
+import com.ee.browser.feature.ua.UaManager
 
 /**
  * Owns WebView instances (one per tab). UI talks through [BrowserController]
@@ -17,20 +20,37 @@ import com.ee.browser.core.security.SslState
 class WebViewManager(
     context: Context,
     private val onStateChanged: (TabWebState) -> Unit,
+    private val uaManager: UaManager,
+    private val adBlockEngine: AdBlockEngine,
+    private val nightModeController: NightModeController,
 ) : BrowserController {
 
     private val appContext = context.applicationContext
     private val webViews = linkedMapOf<String, WebView>()
     private val states = linkedMapOf<String, TabWebState>()
+    private val useDesktopUaByTab = mutableMapOf<String, Boolean>()
 
     @Volatile
     var activeTabId: String? = null
         private set
 
+    /** Invoked when WebView requests a download. */
+    var onDownloadRequested: (
+        (
+            url: String,
+            userAgent: String?,
+            contentDisposition: String?,
+            mimeType: String?,
+            contentLength: Long,
+        ) -> Unit
+    )? = null
+
     fun getState(tabId: String): TabWebState =
         states[tabId] ?: TabWebState(tabId = tabId)
 
     fun getWebView(tabId: String): WebView? = webViews[tabId]
+
+    fun allWebViews(): Collection<WebView> = webViews.values
 
     fun setActiveTab(tabId: String) {
         activeTabId = tabId
@@ -47,10 +67,37 @@ class WebViewManager(
         }
     }
 
+    fun applyUserAgent(tabId: String, useDesktopUa: Boolean) {
+        useDesktopUaByTab[tabId] = useDesktopUa
+        val webView = webViews[tabId] ?: return
+        uaManager.applyTo(webView, useDesktopUa)
+    }
+
+    fun reapplyUserAgents(desktopByTab: Map<String, Boolean>) {
+        desktopByTab.forEach { (tabId, useDesktop) ->
+            useDesktopUaByTab[tabId] = useDesktop
+        }
+        webViews.forEach { (tabId, webView) ->
+            uaManager.applyTo(webView, useDesktopUaByTab[tabId] == true)
+        }
+    }
+
+    fun reapplyPageNightToAll() {
+        webViews.values.forEach { nightModeController.applyPageNightIfNeeded(it) }
+    }
+
     @SuppressLint("SetJavaScriptEnabled")
-    fun obtainWebView(tabId: String, isPrivate: Boolean): WebView {
+    fun obtainWebView(
+        tabId: String,
+        isPrivate: Boolean,
+        useDesktopUa: Boolean = useDesktopUaByTab[tabId] == true,
+    ): WebView {
         ensureTab(tabId, isPrivate)
-        webViews[tabId]?.let { return it }
+        useDesktopUaByTab[tabId] = useDesktopUa
+        webViews[tabId]?.let { existing ->
+            uaManager.applyTo(existing, useDesktopUa)
+            return existing
+        }
 
         val webView = WebView(appContext).apply {
             layoutParams = ViewGroup.LayoutParams(
@@ -71,13 +118,28 @@ class WebViewManager(
             settings.loadWithOverviewMode = true
             settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
 
-            // CookieManager is process-global — do not flip setAcceptCookie for private tabs.
-            // Phase 6 will use WebView Profile for true isolation; for now private uses no cache/DOM storage
-            // and is cleared on destroy.
             CookieManager.getInstance().setAcceptThirdPartyCookies(this, !isPrivate)
 
-            webViewClient = EeWebViewClient(tabId, ::handleEvent)
+            uaManager.applyTo(this, useDesktopUa)
+
+            webViewClient = EeWebViewClient(
+                tabId = tabId,
+                onEvent = ::handleEvent,
+                shouldBlock = { uri -> adBlockEngine.shouldBlock(uri) },
+                onPageReady = { view, _ ->
+                    nightModeController.applyPageNightIfNeeded(view)
+                },
+            )
             webChromeClient = EeWebChromeClient(tabId, ::handleEvent)
+            setDownloadListener { url, userAgent, contentDisposition, mimeType, contentLength ->
+                onDownloadRequested?.invoke(
+                    url,
+                    userAgent,
+                    contentDisposition,
+                    mimeType,
+                    contentLength,
+                )
+            }
         }
         webViews[tabId] = webView
         return webView
@@ -87,10 +149,10 @@ class WebViewManager(
         val webView = webViews.remove(tabId)
         val wasPrivate = states[tabId]?.isPrivate == true
         states.remove(tabId)
+        useDesktopUaByTab.remove(tabId)
         webView?.apply {
             stopLoading()
             if (wasPrivate) {
-                // Avoid WebStorage.deleteAllData() — it would wipe normal tabs too.
                 clearCache(true)
             }
             loadUrl("about:blank")
@@ -107,10 +169,10 @@ class WebViewManager(
         webViews.keys.toList().forEach(::destroyTab)
     }
 
-    override fun loadUrl(url: String) {
+    override fun loadUrl(url: String, searchEngineUrl: String) {
         val tabId = activeTabId ?: return
         val isPrivate = states[tabId]?.isPrivate == true
-        val target = UrlRouter.resolve(url)
+        val target = UrlRouter.resolve(url, searchEngineUrl)
         if (target.isEmpty()) return
         val webView = obtainWebView(tabId, isPrivate)
         updateState(tabId) {

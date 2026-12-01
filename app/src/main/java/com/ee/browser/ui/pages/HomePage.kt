@@ -35,14 +35,6 @@ data class ShortcutBookmark(
     val glyph: String,
 )
 
-val DefaultHomeShortcuts = listOf(
-    ShortcutBookmark("1", "GitHub", "https://github.com", "GH"),
-    ShortcutBookmark("2", "V2EX", "https://www.v2ex.com", "V2"),
-    ShortcutBookmark("3", "知乎", "https://www.zhihu.com", "知"),
-    ShortcutBookmark("4", "少数派", "https://sspai.com", "少"),
-    ShortcutBookmark("5", "维基", "https://zh.wikipedia.org", "W"),
-)
-
 /**
  * Home content aligned with eebrowser_2 / eebrowser_1 background:
  * logo, search field mid-upper, shortcut grid 5 per row.

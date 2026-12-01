@@ -8,6 +8,7 @@ import androidx.compose.ui.unit.sp
 
 /**
  * System fonts only (design.md). Weights capped near 600 for skeletal tone.
+ * Colors come from composition (EeColor / LocalContentColor) so night mode can update.
  */
 val EeTypography = Typography(
     headlineLarge = TextStyle(
@@ -16,7 +17,6 @@ val EeTypography = Typography(
         fontSize = 26.sp,
         lineHeight = 32.sp,
         letterSpacing = (-0.025).sp,
-        color = EeColor.TextPrimary,
     ),
     headlineMedium = TextStyle(
         fontFamily = FontFamily.SansSerif,
@@ -24,7 +24,6 @@ val EeTypography = Typography(
         fontSize = 22.sp,
         lineHeight = 28.sp,
         letterSpacing = (-0.02).sp,
-        color = EeColor.TextPrimary,
     ),
     headlineSmall = TextStyle(
         fontFamily = FontFamily.SansSerif,
@@ -32,7 +31,6 @@ val EeTypography = Typography(
         fontSize = 18.sp,
         lineHeight = 24.sp,
         letterSpacing = (-0.015).sp,
-        color = EeColor.TextPrimary,
     ),
     bodyLarge = TextStyle(
         fontFamily = FontFamily.SansSerif,
@@ -40,7 +38,6 @@ val EeTypography = Typography(
         fontSize = 16.sp,
         lineHeight = 24.sp,
         letterSpacing = (-0.01).sp,
-        color = EeColor.TextPrimary,
     ),
     bodyMedium = TextStyle(
         fontFamily = FontFamily.SansSerif,
@@ -48,14 +45,12 @@ val EeTypography = Typography(
         fontSize = 14.sp,
         lineHeight = 20.sp,
         letterSpacing = (-0.005).sp,
-        color = EeColor.TextPrimary,
     ),
     bodySmall = TextStyle(
         fontFamily = FontFamily.SansSerif,
         fontWeight = FontWeight.Normal,
         fontSize = 12.sp,
         lineHeight = 16.sp,
-        color = EeColor.TextMuted,
     ),
     labelLarge = TextStyle(
         fontFamily = FontFamily.Monospace,
@@ -63,14 +58,12 @@ val EeTypography = Typography(
         fontSize = 13.sp,
         lineHeight = 18.sp,
         letterSpacing = (-0.01).sp,
-        color = EeColor.TextMuted,
     ),
     labelMedium = TextStyle(
         fontFamily = FontFamily.Monospace,
         fontWeight = FontWeight.Medium,
         fontSize = 11.sp,
         lineHeight = 16.sp,
-        color = EeColor.TextMuted,
     ),
     labelSmall = TextStyle(
         fontFamily = FontFamily.Monospace,
@@ -78,20 +71,17 @@ val EeTypography = Typography(
         fontSize = 10.sp,
         lineHeight = 14.sp,
         letterSpacing = 0.02.sp,
-        color = EeColor.TextMuted,
     ),
     titleMedium = TextStyle(
         fontFamily = FontFamily.SansSerif,
         fontWeight = FontWeight.Medium,
         fontSize = 14.sp,
         lineHeight = 20.sp,
-        color = EeColor.TextPrimary,
     ),
     titleSmall = TextStyle(
         fontFamily = FontFamily.SansSerif,
         fontWeight = FontWeight.Medium,
         fontSize = 12.sp,
         lineHeight = 16.sp,
-        color = EeColor.TextPrimary,
     ),
 )
