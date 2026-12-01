@@ -1,0 +1,13 @@
+package com.ee.browser.core.navigation
+
+/**
+ * Unified browser control surface. UI must not touch WebView directly.
+ */
+interface BrowserController {
+    fun loadUrl(url: String)
+    fun goBack(): Boolean
+    fun goForward(): Boolean
+    fun reload()
+    fun stopLoading()
+    fun goHome()
+}
