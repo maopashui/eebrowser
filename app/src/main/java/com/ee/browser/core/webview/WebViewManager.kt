@@ -87,15 +87,30 @@ class WebViewManager(
     }
 
     @SuppressLint("SetJavaScriptEnabled")
+    fun onHostPaused() {
+        webViews.values.forEach { view ->
+            runCatching { view.onPause() }
+        }
+    }
+
+    fun onHostResumed() {
+        webViews.values.forEach { view ->
+            runCatching { view.onResume() }
+        }
+    }
+
     fun obtainWebView(
         tabId: String,
         isPrivate: Boolean,
         useDesktopUa: Boolean = useDesktopUaByTab[tabId] == true,
     ): WebView {
         ensureTab(tabId, isPrivate)
+        val uaChanged = useDesktopUaByTab[tabId] != useDesktopUa
         useDesktopUaByTab[tabId] = useDesktopUa
         webViews[tabId]?.let { existing ->
-            uaManager.applyTo(existing, useDesktopUa)
+            if (uaChanged) {
+                uaManager.applyTo(existing, useDesktopUa)
+            }
             return existing
         }
 
@@ -298,6 +313,7 @@ class WebViewManager(
     private fun updateState(tabId: String, transform: (TabWebState) -> TabWebState) {
         val current = states[tabId] ?: TabWebState(tabId = tabId)
         val next = transform(current)
+        if (next == current) return
         states[tabId] = next
         onStateChanged(next)
     }

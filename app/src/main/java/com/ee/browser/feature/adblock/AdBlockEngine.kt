@@ -45,10 +45,22 @@ class AdBlockEngine(
         ensureLoaded()
         val host = uri.host?.lowercase().orEmpty()
         if (host.isBlank()) return false
-        if (blockedHosts.contains(host)) return true
-        if (blockedHosts.any { host == it || host.endsWith(".$it") }) return true
+        if (matchesBlockedHost(host)) return true
+        if (blockedContains.isEmpty()) return false
         val full = uri.toString().lowercase()
         return blockedContains.any { full.contains(it) }
+    }
+
+    /** Exact host or any parent suffix — O(labels) instead of scanning all rules. */
+    private fun matchesBlockedHost(host: String): Boolean {
+        if (blockedHosts.contains(host)) return true
+        var index = host.indexOf('.')
+        while (index >= 0 && index < host.lastIndex) {
+            val parent = host.substring(index + 1)
+            if (blockedHosts.contains(parent)) return true
+            index = host.indexOf('.', index + 1)
+        }
+        return false
     }
 
     private fun loadFromAssets(path: String) {

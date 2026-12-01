@@ -8,20 +8,46 @@ class EeWebChromeClient(
     private val onEvent: (WebViewEvent) -> Unit,
 ) : WebChromeClient() {
 
+    private var lastEmittedProgress = -1
+    private var lastEmitAtMs = 0L
+
     override fun onProgressChanged(view: WebView?, newProgress: Int) {
+        val clamped = newProgress.coerceIn(0, 100)
+        val now = System.currentTimeMillis()
+        val delta = if (lastEmittedProgress < 0) 100 else clamped - lastEmittedProgress
+        val shouldEmit = clamped == 0 ||
+            clamped >= 100 ||
+            delta >= PROGRESS_STEP ||
+            now - lastEmitAtMs >= PROGRESS_MIN_INTERVAL_MS
+        if (!shouldEmit) return
+
+        lastEmittedProgress = clamped
+        lastEmitAtMs = now
         onEvent(
             WebViewEvent.Progress(
                 tabId = tabId,
-                progress = (newProgress / 100f).coerceIn(0f, 1f),
-                isLoading = newProgress in 0 until 100,
+                progress = (clamped / 100f),
+                isLoading = clamped < 100,
             ),
         )
-        if (newProgress >= 100) {
-            onEvent(WebViewEvent.NavigationCapability(tabId, view?.canGoBack() == true, view?.canGoForward() == true))
+        if (clamped >= 100) {
+            lastEmittedProgress = -1
+            onEvent(
+                WebViewEvent.NavigationCapability(
+                    tabId,
+                    view?.canGoBack() == true,
+                    view?.canGoForward() == true,
+                ),
+            )
         }
     }
 
     override fun onReceivedTitle(view: WebView?, title: String?) {
         onEvent(WebViewEvent.TitleChanged(tabId, title.orEmpty()))
+    }
+
+    companion object {
+        private const val PROGRESS_STEP = 5
+        private const val PROGRESS_MIN_INTERVAL_MS = 80L
     }
 }

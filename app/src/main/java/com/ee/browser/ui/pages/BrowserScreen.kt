@@ -25,6 +25,9 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.ee.browser.core.security.SslState
 import com.ee.browser.core.webview.TabWebState
 import com.ee.browser.core.webview.WebViewManager
@@ -59,6 +62,7 @@ import com.ee.browser.ui.components.WebViewHost
 import com.ee.browser.ui.theme.EeColor
 import com.ee.browser.ui.theme.EeSpacing
 import com.ee.browser.ui.theme.EeTheme
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
@@ -68,6 +72,9 @@ private enum class OverlayPanel {
     Downloads,
     Settings,
 }
+
+private const val TAB_SNAPSHOT_DEBOUNCE_MS = 450L
+private const val HISTORY_RECORD_DEBOUNCE_MS = 350L
 
 @Composable
 fun BrowserScreen(
@@ -176,11 +183,29 @@ private fun BrowserScreenContent(
     val selectedTabId by tabManager.activeTabId.collectAsState()
     val searchEngine by searchEngineStore.engine.collectAsState(initial = SearchEngine.Bing)
     val shortcuts by bookmarkRepository.shortcuts.collectAsState(initial = emptyList())
-    val bookmarks by bookmarkRepository.bookmarks.collectAsState(initial = emptyList())
-    val history by historyRepository.entries.collectAsState(initial = emptyList())
-    val downloads by downloadRepository.downloads.collectAsState(initial = emptyList())
 
-    LaunchedEffect(settings.uaMode, settings.customUa, tabs) {
+    // Only subscribe to heavy Room lists while their panels are open.
+    var bookmarks by remember { mutableStateOf(emptyList<com.ee.browser.data.db.entity.BookmarkEntity>()) }
+    var history by remember { mutableStateOf(emptyList<com.ee.browser.data.db.entity.HistoryEntity>()) }
+    var downloads by remember { mutableStateOf(emptyList<com.ee.browser.data.db.entity.DownloadEntity>()) }
+
+    LaunchedEffect(overlay) {
+        when (overlay) {
+            OverlayPanel.Library -> {
+                launch { bookmarkRepository.bookmarks.collect { bookmarks = it } }
+                launch { historyRepository.entries.collect { history = it } }
+            }
+            OverlayPanel.Downloads -> {
+                downloadRepository.downloads.collect { downloads = it }
+            }
+            else -> Unit
+        }
+    }
+
+    val desktopUaSignature = remember(tabs) {
+        tabs.joinToString(separator = ",") { "${it.id}:${it.useDesktopUa}" }
+    }
+    LaunchedEffect(settings.uaMode, settings.customUa, desktopUaSignature) {
         uaManager.update(settings.uaMode, settings.customUa)
         webViewManager.reapplyUserAgents(tabs.associate { it.id to it.useDesktopUa })
     }
@@ -188,21 +213,25 @@ private fun BrowserScreenContent(
     val currentTab = tabs.find { it.id == selectedTabId }
     val currentState = webStates[selectedTabId]
         ?: TabWebState(tabId = selectedTabId, isPrivate = currentTab?.isPrivate == true)
-    val visibleTabs = tabs.map {
-        TabListItem(
-            id = it.id,
-            title = it.title,
-            isPrivate = it.isPrivate,
-            isSelected = it.id == selectedTabId,
-        )
+    val visibleTabs = remember(tabs, selectedTabId) {
+        tabs.map {
+            TabListItem(
+                id = it.id,
+                title = it.title,
+                isPrivate = it.isPrivate,
+                isSelected = it.id == selectedTabId,
+            )
+        }
     }
-    val homeShortcuts = shortcuts.map {
-        ShortcutBookmark(
-            id = it.id.toString(),
-            title = it.title,
-            url = it.url,
-            glyph = glyphForTitle(it.title),
-        )
+    val homeShortcuts = remember(shortcuts) {
+        shortcuts.map {
+            ShortcutBookmark(
+                id = it.id.toString(),
+                title = it.title,
+                url = it.url,
+                glyph = glyphForTitle(it.title),
+            )
+        }
     }
 
     LaunchedEffect(Unit) {
@@ -229,8 +258,10 @@ private fun BrowserScreenContent(
         tabsReady = true
     }
 
+    // Debounce session persistence — title ticks should not hammer DataStore.
     LaunchedEffect(tabs, selectedTabId, tabsReady) {
         if (!tabsReady) return@LaunchedEffect
+        delay(TAB_SNAPSHOT_DEBOUNCE_MS)
         tabSnapshotStore.save(tabManager.snapshotSession())
     }
 
@@ -245,14 +276,32 @@ private fun BrowserScreenContent(
         if (currentTab?.isPrivate == true) return@LaunchedEffect
         if (currentState.isHome || currentState.isLoading) return@LaunchedEffect
         if (currentState.url.isBlank()) return@LaunchedEffect
+        delay(HISTORY_RECORD_DEBOUNCE_MS)
         historyRepository.record(
             title = currentState.title.ifBlank { currentState.url },
             url = currentState.url,
         )
     }
 
-    DisposableEffect(Unit) {
-        onDispose { webViewManager.destroyAll() }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner, webViewManager) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_PAUSE -> {
+                    webViewManager.onHostPaused()
+                    if (tabsReady) {
+                        scope.launch { tabSnapshotStore.save(tabManager.snapshotSession()) }
+                    }
+                }
+                Lifecycle.Event.ON_RESUME -> webViewManager.onHostResumed()
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            webViewManager.destroyAll()
+        }
     }
 
     fun disposeTabResources(id: String, isPrivate: Boolean) {
@@ -343,7 +392,7 @@ private fun BrowserScreenContent(
         webViewManager.goHome()
     }
 
-    fun addFavorite() {
+    fun addFavorite(asShortcut: Boolean = false) {
         val url = currentState.url
         if (url.isBlank() || currentState.isHome) {
             Toast.makeText(context, "当前页无法收藏", Toast.LENGTH_SHORT).show()
@@ -353,8 +402,13 @@ private fun BrowserScreenContent(
             bookmarkRepository.addOrUpdate(
                 title = currentState.title.ifBlank { url },
                 url = url,
+                asShortcut = asShortcut,
             )
-            Toast.makeText(context, "已添加书签", Toast.LENGTH_SHORT).show()
+            Toast.makeText(
+                context,
+                if (asShortcut) "已添加到主页" else "已添加书签",
+                Toast.LENGTH_SHORT,
+            ).show()
         }
     }
 
@@ -381,7 +435,7 @@ private fun BrowserScreenContent(
         if (overlay == OverlayPanel.None) {
             AddressBar(
                 title = when {
-                    currentState.isHome -> if (currentTab?.isPrivate == true) "无痕标签页" else "主页"
+                    currentState.isHome -> ""
                     else -> currentState.title.ifBlank { currentState.url }
                 },
                 url = currentState.url,
@@ -394,9 +448,10 @@ private fun BrowserScreenContent(
                 },
                 isLoading = currentState.isLoading,
                 loadingProgress = currentState.progress,
+                isHomePage = currentState.isHome,
                 onStartEdit = {
                     isEditing = true
-                    editText = currentState.url
+                    editText = if (currentState.isHome) "" else currentState.url
                 },
                 onEditTextChange = { editText = it },
                 onSubmit = { navigate(it) },
@@ -512,11 +567,21 @@ private fun BrowserScreenContent(
                         currentState.isHome -> {
                             HomePage(
                                 shortcuts = homeShortcuts,
-                                onSearchClick = {
-                                    isEditing = true
-                                    editText = ""
-                                },
+                                onSubmitSearch = { navigate(it) },
                                 onShortcutClick = { navigate(it.url) },
+                                onShortcutEdit = { item, title, url ->
+                                    val id = item.id.toLongOrNull() ?: return@HomePage
+                                    scope.launch {
+                                        bookmarkRepository.update(id, title, url)
+                                        if (url.isNotBlank()) {
+                                            bookmarkRepository.setShortcut(id, true)
+                                        }
+                                    }
+                                },
+                                onShortcutDelete = { item ->
+                                    val id = item.id.toLongOrNull() ?: return@HomePage
+                                    scope.launch { bookmarkRepository.setShortcut(id, false) }
+                                },
                             )
                         }
                         else -> {
@@ -581,7 +646,7 @@ private fun BrowserScreenContent(
                                 BrowserMenuAction.Settings -> {
                                     overlay = OverlayPanel.Settings
                                 }
-                                BrowserMenuAction.Favorite -> addFavorite()
+                                BrowserMenuAction.Favorite -> addFavorite(asShortcut = false)
                                 BrowserMenuAction.NightMode -> {
                                     scope.launch {
                                         settingsStore.toggleUiNightMode(settings.uiNightMode)
@@ -604,7 +669,11 @@ private fun BrowserScreenContent(
                         isNightMode = settings.uiNightMode,
                         onFavorite = {
                             showMenu = false
-                            addFavorite()
+                            addFavorite(asShortcut = false)
+                        },
+                        onFavoriteToHome = {
+                            showMenu = false
+                            addFavorite(asShortcut = true)
                         },
                         onShare = {
                             showMenu = false

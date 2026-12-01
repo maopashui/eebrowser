@@ -15,6 +15,9 @@ interface HistoryDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insert(entity: HistoryEntity): Long
 
+    @Query("UPDATE history SET title = :title, visitedAt = :visitedAt WHERE url = :url")
+    suspend fun updateVisit(url: String, title: String, visitedAt: Long): Int
+
     @Query("DELETE FROM history WHERE url = :url")
     suspend fun deleteByUrl(url: String)
 

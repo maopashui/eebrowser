@@ -1,10 +1,13 @@
 package com.ee.browser.ui.components
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -22,14 +25,21 @@ import androidx.compose.material.icons.outlined.LightMode
 import androidx.compose.material.icons.outlined.Menu
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.StarOutline
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.ee.browser.ui.theme.EeColor
 import com.ee.browser.ui.theme.EeShape
 import com.ee.browser.ui.theme.EeSpacing
@@ -54,6 +64,7 @@ sealed interface BottomToolbarMode {
     data class Menu(
         val isNightMode: Boolean = false,
         val onFavorite: () -> Unit,
+        val onFavoriteToHome: () -> Unit,
         val onShare: () -> Unit,
         val onNightMode: () -> Unit,
         val onExit: () -> Unit,
@@ -101,26 +112,29 @@ private fun BrowseSlots(mode: BottomToolbarMode.Browse) {
         contentDescription = "主页",
         onClick = mode.onHome,
     )
-    // Same visual height as toolbar icons (22dp); width grows for up to 3 digits.
+    // Match other toolbar icons: 22dp visual height inside 36dp hit target.
     Box(
         modifier = Modifier
-            .height(36.dp)
-            .widthIn(min = 36.dp)
-            .clickable(role = Role.Button, onClick = mode.onTabs)
-            .padding(horizontal = 2.dp),
+            .size(36.dp)
+            .clickable(role = Role.Button, onClick = mode.onTabs),
         contentAlignment = Alignment.Center,
     ) {
         Box(
             modifier = Modifier
-                .height(22.dp)
-                .defaultMinSize(minWidth = 22.dp)
+                .height(18.dp)
+                .defaultMinSize(minWidth = 18.dp)
+                .widthIn(max = 28.dp)
                 .border(EeSpacing.Hairline, EeColor.TextPrimary, EeShape.Micro)
-                .padding(horizontal = 4.dp),
+                .padding(horizontal = 2.dp),
             contentAlignment = Alignment.Center,
         ) {
             Text(
                 text = mode.tabCount.coerceAtMost(999).toString(),
-                style = EeTypography.labelMedium.copy(color = EeColor.TextPrimary),
+                style = EeTypography.labelSmall.copy(
+                    fontSize = 10.sp,
+                    lineHeight = 12.sp,
+                    color = EeColor.TextPrimary,
+                ),
                 maxLines = 1,
             )
         }
@@ -134,17 +148,15 @@ private fun BrowseSlots(mode: BottomToolbarMode.Browse) {
 
 @Composable
 private fun MenuSlots(mode: BottomToolbarMode.Menu) {
-    ToolbarIcon(
-        imageVector = Icons.Outlined.StarOutline,
-        contentDescription = "收藏",
-        onClick = mode.onFavorite,
+    FavoriteToolbarButton(
+        onFavorite = mode.onFavorite,
+        onFavoriteToHome = mode.onFavoriteToHome,
     )
     ToolbarIcon(
         imageVector = Icons.Outlined.Share,
         contentDescription = "分享",
         onClick = mode.onShare,
     )
-    // Show target appearance: night on → sun (“日间”); night off → moon (“夜间”).
     ToolbarIcon(
         imageVector = if (mode.isNightMode) Icons.Outlined.LightMode else Icons.Outlined.DarkMode,
         contentDescription = if (mode.isNightMode) "日间模式" else "夜间模式",
@@ -161,6 +173,72 @@ private fun MenuSlots(mode: BottomToolbarMode.Menu) {
         contentDescription = "关闭菜单",
         onClick = mode.onCloseMenu,
     )
+}
+
+/**
+ * Tap → bookmark; long-press → choose 书签 / 主页.
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun FavoriteToolbarButton(
+    onFavorite: () -> Unit,
+    onFavoriteToHome: () -> Unit,
+) {
+    var menuOpen by remember { mutableStateOf(false) }
+    Box {
+        Box(
+            modifier = Modifier
+                .size(36.dp)
+                .combinedClickable(
+                    role = Role.Button,
+                    onClick = onFavorite,
+                    onLongClick = { menuOpen = true },
+                ),
+            contentAlignment = Alignment.Center,
+        ) {
+            BrowserIcon(
+                imageVector = Icons.Outlined.StarOutline,
+                contentDescription = "收藏",
+                tint = EeColor.TextPrimary,
+                size = 22.dp,
+            )
+        }
+        DropdownMenu(
+            expanded = menuOpen,
+            onDismissRequest = { menuOpen = false },
+        ) {
+            DropdownMenuItem(
+                text = {
+                    Column {
+                        Text("添加书签", style = EeTypography.bodyMedium)
+                        Text(
+                            text = "点按也可快速收藏",
+                            style = EeTypography.labelSmall.copy(color = EeColor.TextMuted),
+                        )
+                    }
+                },
+                onClick = {
+                    menuOpen = false
+                    onFavorite()
+                },
+            )
+            DropdownMenuItem(
+                text = {
+                    Column {
+                        Text("添加到主页", style = EeTypography.bodyMedium)
+                        Text(
+                            text = "显示在主页快捷栏",
+                            style = EeTypography.labelSmall.copy(color = EeColor.TextMuted),
+                        )
+                    }
+                },
+                onClick = {
+                    menuOpen = false
+                    onFavoriteToHome()
+                },
+            )
+        }
+    }
 }
 
 @Composable

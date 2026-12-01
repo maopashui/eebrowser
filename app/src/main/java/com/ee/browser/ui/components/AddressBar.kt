@@ -63,6 +63,8 @@ fun AddressBar(
     onStopLoading: () -> Unit,
     onSearchEngineClick: () -> Unit,
     modifier: Modifier = Modifier,
+    /** Home tab: blank title area, no refresh/stop control. */
+    isHomePage: Boolean = false,
 ) {
     Column(modifier = modifier.fillMaxWidth().background(EeColor.SurfaceContainerLowest)) {
         Row(
@@ -144,9 +146,16 @@ fun AddressBar(
                         .padding(horizontal = EeSpacing.Sm, vertical = EeSpacing.Xs),
                 )
             } else {
+                val display = when {
+                    isHomePage -> ""
+                    title.isNotBlank() -> title
+                    else -> url
+                }
                 Text(
-                    text = title.ifBlank { url.ifBlank { "主页" } },
-                    style = EeTypography.bodyMedium,
+                    text = display,
+                    style = EeTypography.bodyMedium.copy(
+                        color = if (display.isBlank()) EeColor.TextMuted else EeColor.TextPrimary,
+                    ),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier
@@ -154,23 +163,27 @@ fun AddressBar(
                         .clickable(onClick = onStartEdit)
                         .padding(horizontal = EeSpacing.Xs),
                 )
-                if (isLoading) {
-                    BrowserIconButton(
-                        imageVector = Icons.Outlined.Close,
-                        contentDescription = "停止加载",
-                        onClick = onStopLoading,
-                    )
+                if (!isHomePage) {
+                    if (isLoading) {
+                        BrowserIconButton(
+                            imageVector = Icons.Outlined.Close,
+                            contentDescription = "停止加载",
+                            onClick = onStopLoading,
+                        )
+                    } else {
+                        BrowserIconButton(
+                            imageVector = Icons.Outlined.Refresh,
+                            contentDescription = "刷新",
+                            onClick = onReload,
+                        )
+                    }
                 } else {
-                    BrowserIconButton(
-                        imageVector = Icons.Outlined.Refresh,
-                        contentDescription = "刷新",
-                        onClick = onReload,
-                    )
+                    Spacer(modifier = Modifier.width(36.dp))
                 }
             }
         }
 
-        if (isLoading && !isEditing) {
+        if (isLoading && !isEditing && !isHomePage) {
             LinearProgressIndicator(
                 progress = { loadingProgress.coerceIn(0f, 1f) },
                 modifier = Modifier.fillMaxWidth().height(EeSpacing.Hairline),

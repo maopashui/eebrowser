@@ -113,18 +113,15 @@ class TabManager(
         url: String? = null,
         isHome: Boolean? = null,
     ) {
+        val current = _tabs.value.find { it.id == id } ?: return
+        val next = current.copy(
+            title = title ?: current.title,
+            url = url ?: current.url,
+            isHome = isHome ?: current.isHome,
+        )
+        if (next == current) return
         _tabs.update { list ->
-            list.map { tab ->
-                if (tab.id != id) {
-                    tab
-                } else {
-                    tab.copy(
-                        title = title ?: tab.title,
-                        url = url ?: tab.url,
-                        isHome = isHome ?: tab.isHome,
-                    )
-                }
-            }
+            list.map { if (it.id == id) next else it }
         }
     }
 
