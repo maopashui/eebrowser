@@ -52,7 +52,9 @@ sealed interface BottomToolbarMode {
         val onBack: () -> Unit,
         val onForward: () -> Unit,
         val onHome: () -> Unit,
+        val onHomeLongClick: () -> Unit = {},
         val onTabs: () -> Unit,
+        val onTabsLongClick: () -> Unit = {},
         val onMenu: () -> Unit,
     ) : BottomToolbarMode
 
@@ -95,6 +97,7 @@ fun BottomToolbar(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun BrowseSlots(mode: BottomToolbarMode.Browse) {
     ToolbarIcon(
@@ -110,15 +113,19 @@ private fun BrowseSlots(mode: BottomToolbarMode.Browse) {
         enabled = mode.canGoForward,
     )
     ToolbarIcon(
-        imageVector = EeIcons.Home,
-        contentDescription = "主页",
-        onClick = mode.onHome,
+        imageVector = EeIcons.Menu,
+        contentDescription = "菜单",
+        onClick = mode.onMenu,
     )
     // Match other toolbar icons: 1.2dp stroke matches 1.35dp on 24vp scaled to 22dp.
     Box(
         modifier = Modifier
             .size(36.dp)
-            .clickable(role = Role.Button, onClick = mode.onTabs),
+            .combinedClickable(
+                role = Role.Button,
+                onClick = mode.onTabs,
+                onLongClick = mode.onTabsLongClick,
+            ),
         contentAlignment = Alignment.Center,
     ) {
         Box(
@@ -141,11 +148,23 @@ private fun BrowseSlots(mode: BottomToolbarMode.Browse) {
             )
         }
     }
-    ToolbarIcon(
-        imageVector = EeIcons.Menu,
-        contentDescription = "菜单",
-        onClick = mode.onMenu,
-    )
+    Box(
+        modifier = Modifier
+            .size(36.dp)
+            .combinedClickable(
+                role = Role.Button,
+                onClick = mode.onHome,
+                onLongClick = mode.onHomeLongClick,
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        BrowserIcon(
+            imageVector = EeIcons.Home,
+            contentDescription = "主页",
+            tint = EeColor.TextMuted,
+            size = 22.dp,
+        )
+    }
 }
 
 @Composable
@@ -161,19 +180,19 @@ private fun MenuSlots(mode: BottomToolbarMode.Menu) {
         onClick = mode.onNightMode,
     )
     ToolbarIcon(
-        imageVector = EeIcons.ExitToApp,
-        contentDescription = "退出",
-        onClick = mode.onExit,
-        tint = EeColor.Error,
+        imageVector = EeIcons.Menu,
+        contentDescription = "关闭菜单",
+        onClick = mode.onCloseMenu,
     )
     FavoriteToolbarButton(
         onFavorite = mode.onFavorite,
         onFavoriteToHome = mode.onFavoriteToHome,
     )
     ToolbarIcon(
-        imageVector = EeIcons.Menu,
-        contentDescription = "关闭菜单",
-        onClick = mode.onCloseMenu,
+        imageVector = EeIcons.ExitToApp,
+        contentDescription = "退出",
+        onClick = mode.onExit,
+        tint = EeColor.Error,
     )
 }
 

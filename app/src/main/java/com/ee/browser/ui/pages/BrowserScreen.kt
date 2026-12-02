@@ -1,6 +1,9 @@
 package com.ee.browser.ui.pages
 
 import android.app.Activity
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
@@ -54,6 +57,8 @@ import com.ee.browser.ui.components.AddressBar
 import com.ee.browser.ui.components.BottomToolbar
 import com.ee.browser.ui.components.BottomToolbarMode
 import com.ee.browser.ui.components.BrowserDialog
+import com.ee.browser.ui.components.DownloadConfirmDialog
+import com.ee.browser.ui.components.PendingDownload
 import com.ee.browser.ui.components.BrowserMenuAction
 import com.ee.browser.ui.components.BrowserMenuDrawer
 import com.ee.browser.ui.components.ErrorPage
@@ -117,6 +122,7 @@ private fun BrowserScreenContent(
     var overlay by remember { mutableStateOf(OverlayPanel.None) }
     var libraryTab by remember { mutableStateOf(LibraryTab.Bookmarks) }
     var showSearchPicker by remember { mutableStateOf(false) }
+    var pendingDownload by remember { mutableStateOf<PendingDownload?>(null) }
 
     val db = remember { EeDatabase.get(context) }
     val bookmarkRepository = remember { BookmarkRepository(db.bookmarkDao()) }
@@ -175,8 +181,14 @@ private fun BrowserScreenContent(
 
     LaunchedEffect(Unit) {
         webViewManager.onDownloadRequested = { url, ua, disposition, mime, length ->
-            downloadCoordinator.enqueue(url, ua, disposition, mime, length)
-            Toast.makeText(context, "已开始下载", Toast.LENGTH_SHORT).show()
+            pendingDownload = PendingDownload(
+                url = url,
+                userAgent = ua,
+                contentDisposition = disposition,
+                mimeType = mime,
+                contentLength = length,
+                suggestedFileName = downloadCoordinator.guessFileName(url, disposition, mime),
+            )
         }
         downloadCoordinator.refreshAll()
         adBlockEngine.ensureLoaded()
@@ -438,6 +450,7 @@ private fun BrowserScreenContent(
 
     BackHandler {
         when {
+            pendingDownload != null -> pendingDownload = null
             showSearchPicker -> showSearchPicker = false
             showExitConfirm -> showExitConfirm = false
             showMenu -> showMenu = false
@@ -550,9 +563,63 @@ private fun BrowserScreenContent(
                     DownloadsPanel(
                         downloads = downloads,
                         onClose = { overlay = OverlayPanel.None },
+                        onOpen = { item ->
+                            val ok = downloadCoordinator.openFile(context, item)
+                            if (!ok) {
+                                Toast.makeText(context, "文件不存在或无可用应用打开", Toast.LENGTH_SHORT).show()
+                            }
+                        },
                         onCancel = { systemId -> downloadCoordinator.cancel(systemId) },
-                        onDelete = { id ->
-                            scope.launch { downloadRepository.delete(id) }
+                        onRedownload = { item ->
+                            downloadCoordinator.enqueue(
+                                url = item.url,
+                                userAgent = null,
+                                contentDisposition = null,
+                                mimeType = item.mimeType.ifBlank { null },
+                                contentLength = -1L,
+                                customFileName = item.fileName,
+                            )
+                            Toast.makeText(context, "已重新开始下载", Toast.LENGTH_SHORT).show()
+                        },
+                        onCopyUrl = { item ->
+                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                            cm.setPrimaryClip(ClipData.newPlainText("download_url", item.url))
+                            Toast.makeText(context, "已复制链接", Toast.LENGTH_SHORT).show()
+                        },
+                        onShare = { item ->
+                            val ok = downloadCoordinator.shareFile(context, item)
+                            if (!ok) {
+                                Toast.makeText(context, "文件不存在，无法分享", Toast.LENGTH_SHORT).show()
+                            }
+                        },
+                        onRename = { item, newName ->
+                            scope.launch {
+                                downloadCoordinator.renameFile(item, newName)
+                                Toast.makeText(context, "已重命名", Toast.LENGTH_SHORT).show()
+                            }
+                        },
+                        onDeleteFile = { item ->
+                            scope.launch {
+                                downloadCoordinator.deleteFileAndRecord(item)
+                                Toast.makeText(context, "已删除文件", Toast.LENGTH_SHORT).show()
+                            }
+                        },
+                        onBatchDelete = { items ->
+                            scope.launch {
+                                items.forEach { downloadCoordinator.deleteFileAndRecord(it) }
+                                Toast.makeText(context, "已删除 ${items.size} 项", Toast.LENGTH_SHORT).show()
+                            }
+                        },
+                        onNewDownload = { url, fileName ->
+                            downloadCoordinator.enqueue(
+                                url = url,
+                                userAgent = null,
+                                contentDisposition = null,
+                                mimeType = null,
+                                contentLength = -1L,
+                                customFileName = fileName.ifBlank { null },
+                            )
+                            Toast.makeText(context, "已开始下载", Toast.LENGTH_SHORT).show()
                         },
                         onClear = {
                             scope.launch { downloadRepository.clear() }
@@ -772,9 +839,19 @@ private fun BrowserScreenContent(
                             webViewManager.goHome()
                             isEditing = false
                         },
+                        onHomeLongClick = {
+                            showTabs = false
+                            showMenu = false
+                            libraryTab = LibraryTab.Bookmarks
+                            overlay = OverlayPanel.Library
+                        },
                         onTabs = {
                             showMenu = false
                             showTabs = !showTabs
+                        },
+                        onTabsLongClick = {
+                            showMenu = false
+                            createTab(private = false)
                         },
                         onMenu = {
                             showTabs = false
@@ -784,6 +861,34 @@ private fun BrowserScreenContent(
                 },
             )
         }
+    }
+
+    pendingDownload?.let { pending ->
+        DownloadConfirmDialog(
+            pending = pending,
+            onCopyUrl = { url ->
+                if (url.length > 64 * 1024) {
+                    Toast.makeText(context, "链接过长（内嵌数据），无法复制", Toast.LENGTH_SHORT).show()
+                } else {
+                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                    cm.setPrimaryClip(ClipData.newPlainText("download_url", url))
+                    Toast.makeText(context, "已复制链接", Toast.LENGTH_SHORT).show()
+                }
+            },
+            onConfirm = { fileName ->
+                pendingDownload = null
+                downloadCoordinator.enqueue(
+                    url = pending.url,
+                    userAgent = pending.userAgent,
+                    contentDisposition = pending.contentDisposition,
+                    mimeType = pending.mimeType,
+                    contentLength = pending.contentLength,
+                    customFileName = fileName,
+                )
+                Toast.makeText(context, "已开始下载", Toast.LENGTH_SHORT).show()
+            },
+            onDismiss = { pendingDownload = null },
+        )
     }
 
     if (showSearchPicker) {

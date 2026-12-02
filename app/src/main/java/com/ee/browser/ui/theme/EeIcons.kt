@@ -392,6 +392,18 @@ object EeIcons {
         }
     }
 
+    val Info: ImageVector by lazy {
+        thinIcon("Info") {
+            moveTo(19.5f, 12f)
+            arcTo(7.5f, 7.5f, 0f, isMoreThanHalf = true, isPositiveArc = true, 4.5f, 12f)
+            arcTo(7.5f, 7.5f, 0f, isMoreThanHalf = true, isPositiveArc = true, 19.5f, 12f)
+            moveTo(12f, 11f)
+            verticalLineTo(16f)
+            moveTo(12f, 8.2f)
+            verticalLineTo(8.5f)
+        }
+    }
+
     val VisibilityOff: ImageVector by lazy {
         thinIcon("VisibilityOff") {
             moveTo(4.5f, 4.5f)
