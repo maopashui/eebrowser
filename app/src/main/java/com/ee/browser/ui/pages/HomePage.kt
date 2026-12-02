@@ -72,7 +72,7 @@ fun HomePage(
                 letterSpacing = (-1).sp,
                 color = EeColor.TextPrimary,
             ),
-            modifier = Modifier.padding(top = 72.dp, bottom = EeSpacing.Xl),
+            modifier = Modifier.padding(top = 136.dp, bottom = EeSpacing.Xl),
         )
 
         BrowserSearchField(

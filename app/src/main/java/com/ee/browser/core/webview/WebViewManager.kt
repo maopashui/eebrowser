@@ -2,8 +2,10 @@ package com.ee.browser.core.webview
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.view.View
 import android.view.ViewGroup
 import android.webkit.CookieManager
+import android.webkit.WebChromeClient
 import android.webkit.WebSettings
 import android.webkit.WebView
 import com.ee.browser.core.navigation.BrowserController
@@ -29,6 +31,8 @@ class WebViewManager(
     private val webViews = linkedMapOf<String, WebView>()
     private val states = linkedMapOf<String, TabWebState>()
     private val useDesktopUaByTab = mutableMapOf<String, Boolean>()
+    private val hiddenOldUrls = mutableMapOf<String, String>()
+    private val revealRunnables = mutableMapOf<String, Runnable>()
 
     @Volatile
     var activeTabId: String? = null
@@ -44,6 +48,10 @@ class WebViewManager(
             contentLength: Long,
         ) -> Unit
     )? = null
+
+    /** Invoked when HTML5 video enters or exits fullscreen. */
+    var onEnterFullscreen: ((View, WebChromeClient.CustomViewCallback) -> Unit)? = null
+    var onExitFullscreen: (() -> Unit)? = null
 
     fun getState(tabId: String): TabWebState =
         states[tabId] ?: TabWebState(tabId = tabId)
@@ -145,7 +153,16 @@ class WebViewManager(
                     nightModeController.applyPageNightIfNeeded(view)
                 },
             )
-            webChromeClient = EeWebChromeClient(tabId, ::handleEvent)
+            webChromeClient = EeWebChromeClient(
+                tabId = tabId,
+                onEvent = ::handleEvent,
+                onEnterFullscreen = { view, callback ->
+                    onEnterFullscreen?.invoke(view, callback)
+                },
+                onExitFullscreen = {
+                    onExitFullscreen?.invoke()
+                },
+            )
             setDownloadListener { url, userAgent, contentDisposition, mimeType, contentLength ->
                 onDownloadRequested?.invoke(
                     url,
@@ -162,6 +179,10 @@ class WebViewManager(
 
     fun destroyTab(tabId: String) {
         val webView = webViews.remove(tabId)
+        if (webView != null) {
+            cancelPendingReveal(tabId, webView)
+        }
+        hiddenOldUrls.remove(tabId)
         val wasPrivate = states[tabId]?.isPrivate == true
         states.remove(tabId)
         useDesktopUaByTab.remove(tabId)
@@ -191,6 +212,16 @@ class WebViewManager(
         if (target.isEmpty()) return
         val wasHome = states[tabId]?.isHome == true
         val webView = obtainWebView(tabId, isPrivate)
+        cancelPendingReveal(tabId, webView)
+        if (wasHome) {
+            // Physically hide WebView before it re-attaches so Chromium never blits
+            // the stale previous-page frame while the new URL is still loading.
+            hiddenOldUrls[tabId] = webView.url.orEmpty()
+            webView.visibility = View.INVISIBLE
+        } else {
+            hiddenOldUrls.remove(tabId)
+            webView.visibility = View.VISIBLE
+        }
         updateState(tabId) {
             it.copy(
                 isHome = false,
@@ -213,6 +244,7 @@ class WebViewManager(
         val webView = webViews[tabId] ?: return false
         val canNavigate = if (forward) webView.canGoForward() else webView.canGoBack()
         if (!canNavigate) return false
+        revealWebViewNow(tabId)
         if (forward) webView.goForward() else webView.goBack()
         updateState(tabId) {
             it.copy(
@@ -227,6 +259,7 @@ class WebViewManager(
     override fun reload() {
         val tabId = activeTabId ?: return
         val webView = webViews[tabId] ?: return
+        revealWebViewNow(tabId)
         updateState(tabId) { it.copy(errorMessage = null, isLoading = true) }
         webView.reload()
     }
@@ -234,12 +267,19 @@ class WebViewManager(
     override fun stopLoading() {
         val tabId = activeTabId ?: return
         webViews[tabId]?.stopLoading()
+        revealWebViewNow(tabId)
         updateState(tabId) { it.copy(isLoading = false, awaitingFirstPaint = false) }
     }
 
     override fun goHome() {
         val tabId = activeTabId ?: return
-        webViews[tabId]?.stopLoading()
+        webViews[tabId]?.let { view ->
+            cancelPendingReveal(tabId, view)
+            view.stopLoading()
+            // Keep WebView invisible while on Home so re-attach cannot flash the old page.
+            view.visibility = View.INVISIBLE
+        }
+        hiddenOldUrls.remove(tabId)
         updateState(tabId) {
             it.copy(
                 isHome = true,
@@ -254,6 +294,34 @@ class WebViewManager(
                 canGoForward = webViews[tabId]?.canGoForward() == true,
             )
         }
+    }
+
+    private fun scheduleRevealWebView(tabId: String, delayMs: Long = 80L) {
+        val webView = webViews[tabId] ?: return
+        if (webView.visibility == View.VISIBLE && states[tabId]?.awaitingFirstPaint != true) return
+        cancelPendingReveal(tabId, webView)
+        val runnable = Runnable {
+            revealRunnables.remove(tabId)
+            if (states[tabId]?.isHome == true) return@Runnable
+            hiddenOldUrls.remove(tabId)
+            webView.visibility = View.VISIBLE
+            updateState(tabId) { it.copy(awaitingFirstPaint = false) }
+        }
+        revealRunnables[tabId] = runnable
+        webView.postDelayed(runnable, delayMs)
+    }
+
+    private fun revealWebViewNow(tabId: String) {
+        val webView = webViews[tabId]
+        if (webView != null) {
+            cancelPendingReveal(tabId, webView)
+            webView.visibility = View.VISIBLE
+        }
+        hiddenOldUrls.remove(tabId)
+    }
+
+    private fun cancelPendingReveal(tabId: String, webView: WebView) {
+        revealRunnables.remove(tabId)?.let { webView.removeCallbacks(it) }
     }
 
     private fun handleEvent(event: WebViewEvent) {
@@ -271,21 +339,29 @@ class WebViewManager(
                     isHome = false,
                 )
             }
-            is WebViewEvent.PageCommitVisible -> updateState(event.tabId) {
-                it.copy(awaitingFirstPaint = false)
+            is WebViewEvent.PageCommitVisible -> {
+                val oldUrl = hiddenOldUrls[event.tabId]
+                if (oldUrl == null || event.url != oldUrl) {
+                    scheduleRevealWebView(event.tabId, delayMs = 80L)
+                }
             }
-            is WebViewEvent.PageFinished -> updateState(event.tabId) {
-                it.copy(
-                    url = event.url,
-                    title = event.title.ifBlank { event.url },
-                    isLoading = false,
-                    progress = 1f,
-                    canGoBack = event.canGoBack,
-                    canGoForward = event.canGoForward,
-                    sslState = event.sslState,
-                    isHome = false,
-                    awaitingFirstPaint = false,
-                )
+            is WebViewEvent.PageFinished -> {
+                val oldUrl = hiddenOldUrls[event.tabId]
+                if (oldUrl == null || event.url != oldUrl || event.url == states[event.tabId]?.url) {
+                    scheduleRevealWebView(event.tabId, delayMs = 40L)
+                }
+                updateState(event.tabId) {
+                    it.copy(
+                        url = event.url,
+                        title = event.title.ifBlank { event.url },
+                        isLoading = false,
+                        progress = 1f,
+                        canGoBack = event.canGoBack,
+                        canGoForward = event.canGoForward,
+                        sslState = event.sslState,
+                        isHome = false,
+                    )
+                }
             }
             is WebViewEvent.Progress -> updateState(event.tabId) {
                 it.copy(progress = event.progress, isLoading = event.isLoading)
@@ -299,14 +375,17 @@ class WebViewManager(
             is WebViewEvent.SslChanged -> updateState(event.tabId) {
                 it.copy(sslState = event.sslState)
             }
-            is WebViewEvent.Error -> updateState(event.tabId) {
-                it.copy(
-                    isLoading = false,
-                    errorMessage = event.message,
-                    url = event.url.ifBlank { it.url },
-                    isHome = false,
-                    awaitingFirstPaint = false,
-                )
+            is WebViewEvent.Error -> {
+                revealWebViewNow(event.tabId)
+                updateState(event.tabId) {
+                    it.copy(
+                        isLoading = false,
+                        errorMessage = event.message,
+                        url = event.url.ifBlank { it.url },
+                        isHome = false,
+                        awaitingFirstPaint = false,
+                    )
+                }
             }
         }
     }

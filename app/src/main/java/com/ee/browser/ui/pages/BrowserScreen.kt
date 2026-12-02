@@ -5,8 +5,18 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ActivityInfo
+import android.view.View
+import android.view.ViewGroup
+import android.webkit.WebChromeClient
+import android.widget.FrameLayout
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.shrinkVertically
@@ -67,6 +77,7 @@ import com.ee.browser.ui.components.TabListItem
 import com.ee.browser.ui.components.TabSwitcherDrawer
 import com.ee.browser.ui.components.WebViewHost
 import com.ee.browser.ui.theme.EeColor
+import com.ee.browser.ui.theme.EeStr
 import com.ee.browser.ui.theme.EeSpacing
 import com.ee.browser.ui.theme.EeTheme
 import kotlinx.coroutines.delay
@@ -179,7 +190,50 @@ private fun BrowserScreenContent(
         if (settings.adBlockEnabled) adBlockEngine.ensureLoaded()
     }
 
+    var fullscreenView by remember { mutableStateOf<View?>(null) }
+    var fullscreenCallback by remember { mutableStateOf<WebChromeClient.CustomViewCallback?>(null) }
+
+    fun exitFullscreen() {
+        val cb = fullscreenCallback
+        fullscreenView = null
+        fullscreenCallback = null
+        cb?.onCustomViewHidden()
+    }
+
+    DisposableEffect(fullscreenView) {
+        val activity = context as? Activity
+        val window = activity?.window
+        if (activity != null && window != null) {
+            val controller = WindowCompat.getInsetsController(window, window.decorView)
+            if (fullscreenView != null) {
+                controller.systemBarsBehavior =
+                    WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                controller.hide(WindowInsetsCompat.Type.systemBars())
+                activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            } else {
+                controller.show(WindowInsetsCompat.Type.systemBars())
+                activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            }
+        }
+        onDispose {
+            if (fullscreenView != null && activity != null && window != null) {
+                WindowCompat.getInsetsController(window, window.decorView)
+                    .show(WindowInsetsCompat.Type.systemBars())
+                activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            }
+        }
+    }
+
     LaunchedEffect(Unit) {
+        webViewManager.onEnterFullscreen = { view, callback ->
+            fullscreenCallback?.onCustomViewHidden()
+            fullscreenView = view
+            fullscreenCallback = callback
+        }
+        webViewManager.onExitFullscreen = {
+            fullscreenView = null
+            fullscreenCallback = null
+        }
         webViewManager.onDownloadRequested = { url, ua, disposition, mime, length ->
             pendingDownload = PendingDownload(
                 url = url,
@@ -450,6 +504,7 @@ private fun BrowserScreenContent(
 
     BackHandler {
         when {
+            fullscreenView != null -> exitFullscreen()
             pendingDownload != null -> pendingDownload = null
             showSearchPicker -> showSearchPicker = false
             showExitConfirm -> showExitConfirm = false
@@ -457,14 +512,18 @@ private fun BrowserScreenContent(
             showTabs -> showTabs = false
             isEditing -> isEditing = false
             overlay != OverlayPanel.None -> overlay = OverlayPanel.None
-            !currentState.isHome && webViewManager.goBack() -> Unit
+            !currentState.isHome -> {
+                if (!webViewManager.goBack()) {
+                    webViewManager.goHome()
+                }
+            }
             else -> {
                 val now = System.currentTimeMillis()
                 if (now - lastBackPressAt <= 2000L) {
                     (context as? Activity)?.finish()
                 } else {
                     lastBackPressAt = now
-                    Toast.makeText(context, "再按一次退出", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(context, EeStr.value.pressAgainToExit, Toast.LENGTH_SHORT).show()
                 }
             }
         }
@@ -630,7 +689,6 @@ private fun BrowserScreenContent(
                     SettingsPanel(
                         settings = settings,
                         adRuleCount = adBlockEngine.ruleCount(),
-                        multiProfileSupported = privacySessionManager.multiProfileSupported,
                         onBack = { overlay = OverlayPanel.None },
                         onLanguage = { lang ->
                             scope.launch { settingsStore.setLanguage(lang) }
@@ -643,12 +701,6 @@ private fun BrowserScreenContent(
                         },
                         onCustomUa = { value ->
                             scope.launch { settingsStore.setCustomUa(value) }
-                        },
-                        onUiNight = { enabled ->
-                            scope.launch { settingsStore.setUiNightMode(enabled) }
-                        },
-                        onPageNight = { enabled ->
-                            scope.launch { settingsStore.setPageNightMode(enabled) }
                         },
                         onAdBlock = { enabled ->
                             scope.launch {
@@ -714,11 +766,21 @@ private fun BrowserScreenContent(
                             Box(modifier = Modifier.fillMaxSize()) {
                                 WebViewHost(
                                     webView = webView,
-                                    onSwipeBack = { webViewManager.goBack() },
+                                    onSwipeBack = {
+                                        if (webViewManager.goBack()) {
+                                            true
+                                        } else if (!currentState.isHome) {
+                                            webViewManager.goHome()
+                                            true
+                                        } else {
+                                            false
+                                        }
+                                    },
                                     onSwipeForward = { webViewManager.goForward() },
                                     onScrollDirectionChanged = { scrollingDown ->
                                         topBarVisible = !scrollingDown
                                     },
+                                    onPullRefresh = { webViewManager.reload() },
                                     modifier = Modifier.fillMaxSize(),
                                 )
                                 if (currentState.awaitingFirstPaint) {
@@ -828,10 +890,14 @@ private fun BrowserScreenContent(
                     )
                 } else {
                     BottomToolbarMode.Browse(
-                        canGoBack = currentState.canGoBack,
+                        canGoBack = currentState.canGoBack || !currentState.isHome,
                         canGoForward = currentState.canGoForward,
                         tabCount = tabs.size.coerceAtLeast(1),
-                        onBack = { webViewManager.goBack() },
+                        onBack = {
+                            if (!webViewManager.goBack() && !currentState.isHome) {
+                                webViewManager.goHome()
+                            }
+                        },
                         onForward = { webViewManager.goForward() },
                         onHome = {
                             showTabs = false
@@ -919,6 +985,35 @@ private fun BrowserScreenContent(
                 }
             },
             onDismiss = { showExitConfirm = false },
+        )
+    }
+
+    fullscreenView?.let { customView ->
+        AndroidView(
+            factory = { ctx ->
+                FrameLayout(ctx).apply {
+                    layoutParams = ViewGroup.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                    )
+                }
+            },
+            update = { container ->
+                if (customView.parent !== container) {
+                    (customView.parent as? ViewGroup)?.removeView(customView)
+                    container.removeAllViews()
+                    container.addView(
+                        customView,
+                        ViewGroup.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                        ),
+                    )
+                }
+            },
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black),
         )
     }
 }

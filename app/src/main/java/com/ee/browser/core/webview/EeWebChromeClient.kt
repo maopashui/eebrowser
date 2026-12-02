@@ -1,11 +1,14 @@
 package com.ee.browser.core.webview
 
+import android.view.View
 import android.webkit.WebChromeClient
 import android.webkit.WebView
 
 class EeWebChromeClient(
     private val tabId: String,
     private val onEvent: (WebViewEvent) -> Unit,
+    private val onEnterFullscreen: (View, CustomViewCallback) -> Unit = { _, _ -> },
+    private val onExitFullscreen: () -> Unit = {},
 ) : WebChromeClient() {
 
     private var lastEmittedProgress = -1
@@ -44,6 +47,18 @@ class EeWebChromeClient(
 
     override fun onReceivedTitle(view: WebView?, title: String?) {
         onEvent(WebViewEvent.TitleChanged(tabId, title.orEmpty()))
+    }
+
+    override fun onShowCustomView(view: View?, callback: CustomViewCallback?) {
+        if (view != null && callback != null) {
+            onEnterFullscreen(view, callback)
+        } else {
+            super.onShowCustomView(view, callback)
+        }
+    }
+
+    override fun onHideCustomView() {
+        onExitFullscreen()
     }
 
     companion object {

@@ -14,8 +14,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import com.ee.browser.BuildConfig
 import com.ee.browser.data.preferences.BrowserSettings
-import com.ee.browser.feature.privacy.PrivacySessionManager
 import com.ee.browser.feature.ua.UaMode
 import com.ee.browser.ui.components.BrowserNavRow
 import com.ee.browser.ui.components.BrowserPanelScaffold
@@ -25,7 +25,6 @@ import com.ee.browser.ui.components.BrowserTextField
 import com.ee.browser.ui.theme.AppLanguage
 import com.ee.browser.ui.theme.EeColor
 import com.ee.browser.ui.theme.EeSpacing
-import com.ee.browser.ui.theme.EeStrings
 import com.ee.browser.ui.theme.EeTypography
 import com.ee.browser.ui.theme.LocalEeStrings
 
@@ -33,22 +32,18 @@ private enum class SettingsPage {
     Root,
     Language,
     UserAgent,
-    NightMode,
     AdBlock,
-    Privacy,
+    About,
 }
 
 @Composable
 fun SettingsPanel(
     settings: BrowserSettings,
     adRuleCount: Int,
-    multiProfileSupported: Boolean,
     onBack: () -> Unit,
     onLanguage: (AppLanguage) -> Unit,
     onUaMode: (UaMode) -> Unit,
     onCustomUa: (String) -> Unit,
-    onUiNight: (Boolean) -> Unit,
-    onPageNight: (Boolean) -> Unit,
     onAdBlock: (Boolean) -> Unit,
     onReloadAdRules: () -> Unit,
 ) {
@@ -72,12 +67,6 @@ fun SettingsPanel(
             onUaMode = onUaMode,
             onCustomUa = onCustomUa,
         )
-        SettingsPage.NightMode -> SettingsNightDetail(
-            settings = settings,
-            onBack = { page = SettingsPage.Root },
-            onUiNight = onUiNight,
-            onPageNight = onPageNight,
-        )
         SettingsPage.AdBlock -> SettingsAdBlockDetail(
             settings = settings,
             adRuleCount = adRuleCount,
@@ -85,8 +74,7 @@ fun SettingsPanel(
             onAdBlock = onAdBlock,
             onReloadAdRules = onReloadAdRules,
         )
-        SettingsPage.Privacy -> SettingsPrivacyDetail(
-            multiProfileSupported = multiProfileSupported,
+        SettingsPage.About -> SettingsAboutDetail(
             onBack = { page = SettingsPage.Root },
         )
     }
@@ -118,12 +106,6 @@ private fun SettingsRootList(
         )
         HorizontalDivider(thickness = EeSpacing.Hairline, color = EeColor.Hairline)
         BrowserNavRow(
-            title = str.nightModeTitle,
-            summary = nightSummary(str, settings.uiNightMode, settings.pageNightMode),
-            onClick = { onOpen(SettingsPage.NightMode) },
-        )
-        HorizontalDivider(thickness = EeSpacing.Hairline, color = EeColor.Hairline)
-        BrowserNavRow(
             title = str.adBlockTitle,
             summary = if (settings.adBlockEnabled) {
                 "${str.adBlockEnabled} · $adRuleCount"
@@ -134,9 +116,9 @@ private fun SettingsRootList(
         )
         HorizontalDivider(thickness = EeSpacing.Hairline, color = EeColor.Hairline)
         BrowserNavRow(
-            title = str.privacyTitle,
-            summary = str.privacySummary,
-            onClick = { onOpen(SettingsPage.Privacy) },
+            title = str.aboutTitle,
+            summary = "v${BuildConfig.VERSION_NAME}",
+            onClick = { onOpen(SettingsPage.About) },
         )
     }
 }
@@ -222,31 +204,6 @@ private fun SettingsUaDetail(
 }
 
 @Composable
-private fun SettingsNightDetail(
-    settings: BrowserSettings,
-    onBack: () -> Unit,
-    onUiNight: (Boolean) -> Unit,
-    onPageNight: (Boolean) -> Unit,
-) {
-    val str = LocalEeStrings.current
-    BrowserPanelScaffold(title = str.nightModeTitle, onBack = onBack, scrollable = true) {
-        BrowserSwitchRow(
-            title = str.uiNightTitle,
-            subtitle = str.uiNightSubtitle,
-            checked = settings.uiNightMode,
-            onCheckedChange = onUiNight,
-        )
-        HorizontalDivider(thickness = EeSpacing.Hairline, color = EeColor.Hairline)
-        BrowserSwitchRow(
-            title = str.pageNightTitle,
-            subtitle = str.pageNightSubtitle,
-            checked = settings.pageNightMode,
-            onCheckedChange = onPageNight,
-        )
-    }
-}
-
-@Composable
 private fun SettingsAdBlockDetail(
     settings: BrowserSettings,
     adRuleCount: Int,
@@ -282,28 +239,25 @@ private fun SettingsAdBlockDetail(
 }
 
 @Composable
-private fun SettingsPrivacyDetail(
-    multiProfileSupported: Boolean,
+private fun SettingsAboutDetail(
     onBack: () -> Unit,
 ) {
     val str = LocalEeStrings.current
-    BrowserPanelScaffold(title = str.privacyTitle, onBack = onBack, scrollable = true) {
-        Text(
-            text = PrivacySessionManager.noteIsolationLimits() +
-                if (multiProfileSupported) {
-                    "\n\nWebView Multi-Profile: Supported"
-                } else {
-                    "\n\nWebView Multi-Profile: Fallback cleanup"
-                },
-            style = EeTypography.bodySmall.copy(color = EeColor.TextMuted),
-            modifier = Modifier.padding(horizontal = EeSpacing.Lg, vertical = EeSpacing.Md),
-        )
+    BrowserPanelScaffold(title = str.aboutTitle, onBack = onBack, scrollable = true) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = EeSpacing.Lg, vertical = EeSpacing.Md),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(text = "EE Browser", style = EeTypography.bodyLarge)
+                Text(
+                    text = "${str.versionLabel} v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
+                    style = EeTypography.bodySmall.copy(color = EeColor.TextMuted),
+                    modifier = Modifier.padding(top = EeSpacing.Xs),
+                )
+            }
+        }
     }
-}
-
-private fun nightSummary(str: EeStrings, uiNight: Boolean, pageNight: Boolean): String = when {
-    uiNight && pageNight -> str.nightSummaryBoth
-    uiNight -> str.nightSummaryUi
-    pageNight -> str.nightSummaryPage
-    else -> str.nightSummaryOff
 }

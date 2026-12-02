@@ -64,17 +64,9 @@ object EeIcons {
 
     val Home: ImageVector by lazy {
         thinIcon("Home") {
-            moveTo(4.5f, 10.5f)
-            lineTo(12f, 4.5f)
-            lineTo(19.5f, 10.5f)
-            moveTo(6.5f, 9.5f)
-            verticalLineTo(19f)
-            horizontalLineTo(17.5f)
-            verticalLineTo(9.5f)
-            moveTo(10f, 19f)
-            verticalLineTo(13.5f)
-            horizontalLineTo(14f)
-            verticalLineTo(19f)
+            moveTo(19.2f, 12f)
+            arcTo(7.2f, 7.2f, 0f, isMoreThanHalf = true, isPositiveArc = true, 4.8f, 12f)
+            arcTo(7.2f, 7.2f, 0f, isMoreThanHalf = true, isPositiveArc = true, 19.2f, 12f)
         }
     }
 
