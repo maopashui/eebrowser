@@ -512,11 +512,8 @@ private fun BrowserScreenContent(
             showTabs -> showTabs = false
             isEditing -> isEditing = false
             overlay != OverlayPanel.None -> overlay = OverlayPanel.None
-            !currentState.isHome -> {
-                if (!webViewManager.goBack()) {
-                    webViewManager.goHome()
-                }
-            }
+            webViewManager.goBack() -> Unit
+            !currentState.isHome -> webViewManager.goHome()
             else -> {
                 val now = System.currentTimeMillis()
                 if (now - lastBackPressAt <= 2000L) {

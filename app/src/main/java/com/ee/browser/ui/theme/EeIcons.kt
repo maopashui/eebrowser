@@ -77,14 +77,14 @@ object EeIcons {
                 strokeLineCap = StrokeCap.Round,
                 strokeLineJoin = StrokeJoin.Round,
             ) {
-                moveTo(19.2f, 12f)
-                arcTo(7.2f, 7.2f, 0f, isMoreThanHalf = true, isPositiveArc = true, 4.8f, 12f)
-                arcTo(7.2f, 7.2f, 0f, isMoreThanHalf = true, isPositiveArc = true, 19.2f, 12f)
+                moveTo(20.8f, 12f)
+                arcTo(8.8f, 8.8f, 0f, isMoreThanHalf = true, isPositiveArc = true, 3.2f, 12f)
+                arcTo(8.8f, 8.8f, 0f, isMoreThanHalf = true, isPositiveArc = true, 20.8f, 12f)
             }
             path(fill = SolidColor(Color.Black)) {
-                moveTo(13.6f, 12f)
-                arcTo(1.6f, 1.6f, 0f, isMoreThanHalf = true, isPositiveArc = true, 10.4f, 12f)
-                arcTo(1.6f, 1.6f, 0f, isMoreThanHalf = true, isPositiveArc = true, 13.6f, 12f)
+                moveTo(13.8f, 12f)
+                arcTo(1.8f, 1.8f, 0f, isMoreThanHalf = true, isPositiveArc = true, 10.2f, 12f)
+                arcTo(1.8f, 1.8f, 0f, isMoreThanHalf = true, isPositiveArc = true, 13.8f, 12f)
             }
         }.build()
     }

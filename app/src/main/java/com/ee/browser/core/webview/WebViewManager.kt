@@ -33,7 +33,16 @@ class WebViewManager(
     private val useDesktopUaByTab = mutableMapOf<String, Boolean>()
     private val hiddenOldUrls = mutableMapOf<String, String>()
     private val revealRunnables = mutableMapOf<String, Runnable>()
-    private val pendingClearHistoryTabs = mutableSetOf<String>()
+    /**
+     * WebView history indices after which the user visited Home before loading the next page.
+     * For example, Home -> Page1 (idx 0) -> Home -> Page2 (idx 1) records marker 0.
+     */
+    private val homeMarkers = mutableMapOf<String, MutableSet<Int>>()
+    /**
+     * When the tab is currently displaying an intermediate Home screen sitting between
+     * history index [marker] and [marker + 1], this holds [marker].
+     */
+    private val activeHomeMarker = mutableMapOf<String, Int>()
 
     @Volatile
     var activeTabId: String? = null
@@ -184,7 +193,8 @@ class WebViewManager(
             cancelPendingReveal(tabId, webView)
         }
         hiddenOldUrls.remove(tabId)
-        pendingClearHistoryTabs.remove(tabId)
+        homeMarkers.remove(tabId)
+        activeHomeMarker.remove(tabId)
         val wasPrivate = states[tabId]?.isPrivate == true
         states.remove(tabId)
         useDesktopUaByTab.remove(tabId)
@@ -219,10 +229,15 @@ class WebViewManager(
             // Physically hide WebView before it re-attaches so Chromium never blits
             // the stale previous-page frame while the new URL is still loading.
             hiddenOldUrls[tabId] = webView.url.orEmpty()
-            pendingClearHistoryTabs.add(tabId)
+            val currentIdx = webView.copyBackForwardList().currentIndex
+            if (currentIdx >= 0) {
+                homeMarkers.getOrPut(tabId) { mutableSetOf() }.add(currentIdx)
+            }
+            activeHomeMarker.remove(tabId)
             webView.visibility = View.INVISIBLE
         } else {
             hiddenOldUrls.remove(tabId)
+            activeHomeMarker.remove(tabId)
             webView.visibility = View.VISIBLE
         }
         updateState(tabId) {
@@ -232,8 +247,6 @@ class WebViewManager(
                 url = target,
                 isLoading = true,
                 progress = 0f,
-                canGoBack = if (wasHome) false else it.canGoBack,
-                canGoForward = if (wasHome) false else it.canGoForward,
                 awaitingFirstPaint = wasHome,
             )
         }
@@ -247,11 +260,76 @@ class WebViewManager(
     private fun navigateHistory(forward: Boolean): Boolean {
         val tabId = activeTabId ?: return false
         val webView = webViews[tabId] ?: return false
-        if (!forward && pendingClearHistoryTabs.contains(tabId)) return false
-        val canNavigate = if (forward) webView.canGoForward() else webView.canGoBack()
-        if (!canNavigate) return false
+        val state = states[tabId] ?: return false
+
+        if (!forward) {
+            // Currently on an intermediate Home screen: step back into the previous WebView page.
+            if (state.isHome) {
+                val marker = activeHomeMarker.remove(tabId) ?: return false
+                revealWebViewNow(tabId)
+                if (webView.canGoBack()) {
+                    webView.goBack()
+                }
+                val currentUrl = webView.url.orEmpty()
+                val currentTitle = webView.title.orEmpty().ifBlank { currentUrl }
+                updateState(tabId) {
+                    it.copy(
+                        isHome = false,
+                        url = currentUrl,
+                        title = currentTitle,
+                        canGoBack = webView.canGoBack() || marker > 0,
+                        canGoForward = true,
+                        errorMessage = null,
+                        awaitingFirstPaint = false,
+                    )
+                }
+                return true
+            }
+
+            // Currently on a web page: if stepping back crosses a Home marker, show Home first.
+            if (webView.canGoBack()) {
+                val prevIdx = webView.copyBackForwardList().currentIndex - 1
+                if (homeMarkers[tabId]?.contains(prevIdx) == true) {
+                    activeHomeMarker[tabId] = prevIdx
+                    goHomeInternal(tabId, keepMarker = true)
+                    return true
+                }
+                revealWebViewNow(tabId)
+                webView.goBack()
+                updateState(tabId) {
+                    it.copy(
+                        canGoBack = webView.canGoBack(),
+                        canGoForward = webView.canGoForward(),
+                        errorMessage = null,
+                    )
+                }
+                return true
+            }
+            return false
+        }
+
+        // Forward from an intermediate Home screen returns to the page after the marker.
+        if (state.isHome && activeHomeMarker.remove(tabId) != null) {
+            revealWebViewNow(tabId)
+            val currentUrl = webView.url.orEmpty()
+            val currentTitle = webView.title.orEmpty().ifBlank { currentUrl }
+            updateState(tabId) {
+                it.copy(
+                    isHome = false,
+                    url = currentUrl,
+                    title = currentTitle,
+                    canGoBack = true,
+                    canGoForward = webView.canGoForward(),
+                    errorMessage = null,
+                    awaitingFirstPaint = false,
+                )
+            }
+            return true
+        }
+
+        if (!webView.canGoForward()) return false
         revealWebViewNow(tabId)
-        if (forward) webView.goForward() else webView.goBack()
+        webView.goForward()
         updateState(tabId) {
             it.copy(
                 canGoBack = webView.canGoBack(),
@@ -279,6 +357,10 @@ class WebViewManager(
 
     override fun goHome() {
         val tabId = activeTabId ?: return
+        goHomeInternal(tabId, keepMarker = false)
+    }
+
+    private fun goHomeInternal(tabId: String, keepMarker: Boolean) {
         webViews[tabId]?.let { view ->
             cancelPendingReveal(tabId, view)
             view.stopLoading()
@@ -286,6 +368,9 @@ class WebViewManager(
             view.visibility = View.INVISIBLE
         }
         hiddenOldUrls.remove(tabId)
+        if (!keepMarker) {
+            activeHomeMarker.remove(tabId)
+        }
         updateState(tabId) {
             it.copy(
                 isHome = true,
@@ -296,8 +381,8 @@ class WebViewManager(
                 errorMessage = null,
                 sslState = SslState.None,
                 awaitingFirstPaint = false,
-                canGoBack = webViews[tabId]?.canGoBack() == true,
-                canGoForward = webViews[tabId]?.canGoForward() == true,
+                canGoBack = keepMarker,
+                canGoForward = keepMarker || webViews[tabId]?.canGoForward() == true,
             )
         }
     }
@@ -353,13 +438,8 @@ class WebViewManager(
             }
             is WebViewEvent.PageFinished -> {
                 val oldUrl = hiddenOldUrls[event.tabId]
-                val isNewPage = oldUrl == null || event.url != oldUrl || event.url == states[event.tabId]?.url
-                if (isNewPage) {
+                if (oldUrl == null || event.url != oldUrl || event.url == states[event.tabId]?.url) {
                     scheduleRevealWebView(event.tabId, delayMs = 40L)
-                }
-                val clearedHistory = isNewPage && pendingClearHistoryTabs.remove(event.tabId)
-                if (clearedHistory) {
-                    webViews[event.tabId]?.clearHistory()
                 }
                 updateState(event.tabId) {
                     it.copy(
@@ -367,8 +447,8 @@ class WebViewManager(
                         title = event.title.ifBlank { event.url },
                         isLoading = false,
                         progress = 1f,
-                        canGoBack = if (clearedHistory) false else event.canGoBack,
-                        canGoForward = if (clearedHistory) false else event.canGoForward,
+                        canGoBack = event.canGoBack,
+                        canGoForward = event.canGoForward,
                         sslState = event.sslState,
                         isHome = false,
                     )
@@ -381,11 +461,7 @@ class WebViewManager(
                 if (event.title.isBlank()) it else it.copy(title = event.title)
             }
             is WebViewEvent.NavigationCapability -> updateState(event.tabId) {
-                val blocked = pendingClearHistoryTabs.contains(event.tabId)
-                it.copy(
-                    canGoBack = if (blocked) false else event.canGoBack,
-                    canGoForward = if (blocked) false else event.canGoForward,
-                )
+                it.copy(canGoBack = event.canGoBack, canGoForward = event.canGoForward)
             }
             is WebViewEvent.SslChanged -> updateState(event.tabId) {
                 it.copy(sslState = event.sslState)
