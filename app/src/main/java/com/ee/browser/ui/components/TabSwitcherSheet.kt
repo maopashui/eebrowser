@@ -26,10 +26,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Add
-import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -47,6 +43,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ee.browser.ui.theme.EeColor
+import com.ee.browser.ui.theme.EeIcons
 import com.ee.browser.ui.theme.EeShape
 import com.ee.browser.ui.theme.EeSpacing
 import com.ee.browser.ui.theme.EeTypography
@@ -213,7 +210,7 @@ fun TabSwitcherDrawer(
                             horizontalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
                             BrowserIcon(
-                                imageVector = Icons.Outlined.VisibilityOff,
+                                imageVector = EeIcons.VisibilityOff,
                                 contentDescription = null,
                                 tint = EeColor.OnSurfaceVariant,
                                 size = 14.dp,
@@ -233,7 +230,7 @@ fun TabSwitcherDrawer(
                             horizontalArrangement = Arrangement.spacedBy(2.dp),
                         ) {
                             BrowserIcon(
-                                imageVector = Icons.Outlined.Add,
+                                imageVector = EeIcons.Add,
                                 contentDescription = null,
                                 tint = EeColor.OnPrimary,
                                 size = 16.dp,
@@ -292,7 +289,7 @@ private fun TabRow(
         }
         if (tab.isPrivate) {
             BrowserIcon(
-                imageVector = Icons.Outlined.VisibilityOff,
+                imageVector = EeIcons.VisibilityOff,
                 contentDescription = "无痕",
                 tint = EeColor.TextMuted,
                 size = 14.dp,
@@ -305,7 +302,7 @@ private fun TabRow(
             contentAlignment = Alignment.Center,
         ) {
             BrowserIcon(
-                imageVector = Icons.Outlined.Close,
+                imageVector = EeIcons.Close,
                 contentDescription = "关闭标签",
                 tint = EeColor.TextMuted,
                 size = 18.dp,

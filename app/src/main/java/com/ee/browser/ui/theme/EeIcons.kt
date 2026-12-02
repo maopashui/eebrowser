@@ -1,0 +1,409 @@
+package com.ee.browser.ui.theme
+
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.PathBuilder
+import androidx.compose.ui.graphics.vector.path
+import androidx.compose.ui.unit.dp
+
+/**
+ * Custom thin-stroke monochrome icons (1.3dp stroke on 24x24 viewport)
+ * to keep visual weight uniform across toolbars and drop material-icons-extended.
+ */
+object EeIcons {
+    private const val STROKE_WIDTH = 1.35f
+
+    private fun thinIcon(
+        name: String,
+        autoMirror: Boolean = false,
+        block: PathBuilder.() -> Unit,
+    ): ImageVector = ImageVector.Builder(
+        name = name,
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f,
+        autoMirror = autoMirror,
+    ).apply {
+        path(
+            fill = null,
+            stroke = SolidColor(Color.Black),
+            strokeLineWidth = STROKE_WIDTH,
+            strokeLineCap = StrokeCap.Round,
+            strokeLineJoin = StrokeJoin.Round,
+            pathBuilder = block,
+        )
+    }.build()
+
+    val ArrowBack: ImageVector by lazy {
+        thinIcon("ArrowBack", autoMirror = true) {
+            moveTo(15f, 5.5f)
+            lineTo(8.5f, 12f)
+            lineTo(15f, 18.5f)
+        }
+    }
+
+    val ArrowForward: ImageVector by lazy {
+        thinIcon("ArrowForward", autoMirror = true) {
+            moveTo(9f, 5.5f)
+            lineTo(15.5f, 12f)
+            lineTo(9f, 18.5f)
+        }
+    }
+
+    val ChevronRight: ImageVector by lazy {
+        thinIcon("ChevronRight", autoMirror = true) {
+            moveTo(9.5f, 6.5f)
+            lineTo(15f, 12f)
+            lineTo(9.5f, 17.5f)
+        }
+    }
+
+    val Home: ImageVector by lazy {
+        thinIcon("Home") {
+            moveTo(4.5f, 10.5f)
+            lineTo(12f, 4.5f)
+            lineTo(19.5f, 10.5f)
+            moveTo(6.5f, 9.5f)
+            verticalLineTo(19f)
+            horizontalLineTo(17.5f)
+            verticalLineTo(9.5f)
+            moveTo(10f, 19f)
+            verticalLineTo(13.5f)
+            horizontalLineTo(14f)
+            verticalLineTo(19f)
+        }
+    }
+
+    val Menu: ImageVector by lazy {
+        thinIcon("Menu") {
+            moveTo(4.5f, 7f)
+            horizontalLineTo(19.5f)
+            moveTo(4.5f, 12f)
+            horizontalLineTo(19.5f)
+            moveTo(4.5f, 17f)
+            horizontalLineTo(19.5f)
+        }
+    }
+
+    val Close: ImageVector by lazy {
+        thinIcon("Close") {
+            moveTo(6.5f, 6.5f)
+            lineTo(17.5f, 17.5f)
+            moveTo(17.5f, 6.5f)
+            lineTo(6.5f, 17.5f)
+        }
+    }
+
+    val Add: ImageVector by lazy {
+        thinIcon("Add") {
+            moveTo(12f, 5.5f)
+            verticalLineTo(18.5f)
+            moveTo(5.5f, 12f)
+            horizontalLineTo(18.5f)
+        }
+    }
+
+    val Search: ImageVector by lazy {
+        thinIcon("Search") {
+            // Circle centered at (10.5, 10.5), r = 6
+            moveTo(16.5f, 10.5f)
+            arcTo(6f, 6f, 0f, isMoreThanHalf = true, isPositiveArc = true, 4.5f, 10.5f)
+            arcTo(6f, 6f, 0f, isMoreThanHalf = true, isPositiveArc = true, 16.5f, 10.5f)
+            moveTo(15f, 15f)
+            lineTo(19.5f, 19.5f)
+        }
+    }
+
+    val Refresh: ImageVector by lazy {
+        thinIcon("Refresh") {
+            moveTo(19f, 12f)
+            arcTo(7f, 7f, 0f, isMoreThanHalf = true, isPositiveArc = true, 16.95f, 7.05f)
+            moveTo(17.5f, 4.5f)
+            verticalLineTo(7.5f)
+            horizontalLineTo(14.5f)
+        }
+    }
+
+    val Lock: ImageVector by lazy {
+        thinIcon("Lock") {
+            // Shackle
+            moveTo(8.5f, 10.5f)
+            verticalLineTo(7.8f)
+            arcTo(3.5f, 3.5f, 0f, isMoreThanHalf = false, isPositiveArc = true, 15.5f, 7.8f)
+            verticalLineTo(10.5f)
+            // Body
+            moveTo(6.5f, 10.5f)
+            horizontalLineTo(17.5f)
+            verticalLineTo(19f)
+            horizontalLineTo(6.5f)
+            close()
+        }
+    }
+
+    val Public: ImageVector by lazy {
+        thinIcon("Public") {
+            moveTo(19.5f, 12f)
+            arcTo(7.5f, 7.5f, 0f, isMoreThanHalf = true, isPositiveArc = true, 4.5f, 12f)
+            arcTo(7.5f, 7.5f, 0f, isMoreThanHalf = true, isPositiveArc = true, 19.5f, 12f)
+            moveTo(4.8f, 12f)
+            horizontalLineTo(19.2f)
+            moveTo(12f, 4.5f)
+            curveTo(14.5f, 7f, 14.5f, 17f, 12f, 19.5f)
+            moveTo(12f, 4.5f)
+            curveTo(9.5f, 7f, 9.5f, 17f, 12f, 19.5f)
+        }
+    }
+
+    val Share: ImageVector by lazy {
+        thinIcon("Share") {
+            moveTo(12f, 4.5f)
+            verticalLineTo(14.5f)
+            moveTo(8.5f, 8f)
+            lineTo(12f, 4.5f)
+            lineTo(15.5f, 8f)
+            moveTo(6f, 12.5f)
+            verticalLineTo(19f)
+            horizontalLineTo(18f)
+            verticalLineTo(12.5f)
+        }
+    }
+
+    val DarkMode: ImageVector by lazy {
+        thinIcon("DarkMode") {
+            moveTo(18.5f, 14.5f)
+            arcTo(6.8f, 6.8f, 0f, isMoreThanHalf = true, isPositiveArc = true, 10.5f, 5.2f)
+            arcTo(5.3f, 5.3f, 0f, isMoreThanHalf = false, isPositiveArc = false, 18.5f, 14.5f)
+            close()
+        }
+    }
+
+    val LightMode: ImageVector by lazy {
+        thinIcon("LightMode") {
+            moveTo(16f, 12f)
+            arcTo(4f, 4f, 0f, isMoreThanHalf = true, isPositiveArc = true, 8f, 12f)
+            arcTo(4f, 4f, 0f, isMoreThanHalf = true, isPositiveArc = true, 16f, 12f)
+            moveTo(12f, 4f)
+            verticalLineTo(5.8f)
+            moveTo(12f, 18.2f)
+            verticalLineTo(20f)
+            moveTo(4f, 12f)
+            horizontalLineTo(5.8f)
+            moveTo(18.2f, 12f)
+            horizontalLineTo(20f)
+            moveTo(6.3f, 6.3f)
+            lineTo(7.6f, 7.6f)
+            moveTo(16.4f, 16.4f)
+            lineTo(17.7f, 17.7f)
+            moveTo(17.7f, 6.3f)
+            lineTo(16.4f, 7.6f)
+            moveTo(7.6f, 16.4f)
+            lineTo(6.3f, 17.7f)
+        }
+    }
+
+    val ExitToApp: ImageVector by lazy {
+        thinIcon("ExitToApp", autoMirror = true) {
+            moveTo(10f, 5.5f)
+            horizontalLineTo(5.5f)
+            verticalLineTo(18.5f)
+            horizontalLineTo(10f)
+            moveTo(14.5f, 8.5f)
+            lineTo(18.5f, 12f)
+            lineTo(14.5f, 15.5f)
+            moveTo(18.5f, 12f)
+            horizontalLineTo(9.5f)
+        }
+    }
+
+    val StarOutline: ImageVector by lazy {
+        thinIcon("StarOutline") {
+            moveTo(12f, 4.5f)
+            lineTo(14.3f, 9.2f)
+            lineTo(19.5f, 9.9f)
+            lineTo(15.7f, 13.5f)
+            lineTo(16.6f, 18.7f)
+            lineTo(12f, 16.2f)
+            lineTo(7.4f, 18.7f)
+            lineTo(8.3f, 13.5f)
+            lineTo(4.5f, 9.9f)
+            lineTo(9.7f, 9.2f)
+            close()
+        }
+    }
+
+    val StarFilled: ImageVector by lazy {
+        ImageVector.Builder(
+            name = "StarFilled",
+            defaultWidth = 24.dp,
+            defaultHeight = 24.dp,
+            viewportWidth = 24f,
+            viewportHeight = 24f,
+        ).apply {
+            path(
+                fill = SolidColor(Color.Black),
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = STROKE_WIDTH,
+                strokeLineJoin = StrokeJoin.Round,
+            ) {
+                moveTo(12f, 4.5f)
+                lineTo(14.3f, 9.2f)
+                lineTo(19.5f, 9.9f)
+                lineTo(15.7f, 13.5f)
+                lineTo(16.6f, 18.7f)
+                lineTo(12f, 16.2f)
+                lineTo(7.4f, 18.7f)
+                lineTo(8.3f, 13.5f)
+                lineTo(4.5f, 9.9f)
+                lineTo(9.7f, 9.2f)
+                close()
+            }
+        }.build()
+    }
+
+    val MenuBook: ImageVector by lazy {
+        thinIcon("MenuBook") {
+            moveTo(4.5f, 6.5f)
+            curveTo(7f, 5.5f, 10f, 5.8f, 12f, 7.2f)
+            verticalLineTo(18.5f)
+            curveTo(10f, 17.2f, 7f, 17f, 4.5f, 18f)
+            close()
+            moveTo(19.5f, 6.5f)
+            curveTo(17f, 5.5f, 14f, 5.8f, 12f, 7.2f)
+            verticalLineTo(18.5f)
+            curveTo(14f, 17.2f, 17f, 17f, 19.5f, 18f)
+            close()
+        }
+    }
+
+    val Computer: ImageVector by lazy {
+        thinIcon("Computer") {
+            moveTo(4.5f, 6f)
+            horizontalLineTo(19.5f)
+            verticalLineTo(15.5f)
+            horizontalLineTo(4.5f)
+            close()
+            moveTo(9f, 18.5f)
+            horizontalLineTo(15f)
+            moveTo(12f, 15.5f)
+            verticalLineTo(18.5f)
+        }
+    }
+
+    val PhoneAndroid: ImageVector by lazy {
+        thinIcon("PhoneAndroid") {
+            moveTo(7.5f, 4.5f)
+            horizontalLineTo(16.5f)
+            verticalLineTo(19.5f)
+            horizontalLineTo(7.5f)
+            close()
+            moveTo(11f, 17f)
+            horizontalLineTo(13f)
+        }
+    }
+
+    val Download: ImageVector by lazy {
+        thinIcon("Download") {
+            moveTo(12f, 4.5f)
+            verticalLineTo(15f)
+            moveTo(8.5f, 11.5f)
+            lineTo(12f, 15f)
+            lineTo(15.5f, 11.5f)
+            moveTo(5.5f, 18.5f)
+            horizontalLineTo(18.5f)
+        }
+    }
+
+    val Shield: ImageVector by lazy {
+        thinIcon("Shield") {
+            moveTo(12f, 4.5f)
+            lineTo(18.5f, 7f)
+            verticalLineTo(12f)
+            curveTo(18.5f, 15.8f, 15.6f, 18.4f, 12f, 19.5f)
+            curveTo(8.4f, 18.4f, 5.5f, 15.8f, 5.5f, 12f)
+            verticalLineTo(7f)
+            close()
+        }
+    }
+
+    val Settings: ImageVector by lazy {
+        thinIcon("Settings") {
+            // Standard hex-nut / gear outer silhouette + center hole
+            moveTo(12f, 4f)
+            lineTo(14f, 4f)
+            lineTo(14.6f, 6.1f)
+            lineTo(16.4f, 6.8f)
+            lineTo(18.2f, 5.7f)
+            lineTo(19.6f, 7.1f)
+            lineTo(18.5f, 8.9f)
+            lineTo(19.2f, 10.7f)
+            lineTo(21.2f, 11.3f)
+            lineTo(21.2f, 12.7f)
+            lineTo(19.2f, 13.3f)
+            lineTo(18.5f, 15.1f)
+            lineTo(19.6f, 16.9f)
+            lineTo(18.2f, 18.3f)
+            lineTo(16.4f, 17.2f)
+            lineTo(14.6f, 17.9f)
+            lineTo(14f, 20f)
+            lineTo(10f, 20f)
+            lineTo(9.4f, 17.9f)
+            lineTo(7.6f, 17.2f)
+            lineTo(5.8f, 18.3f)
+            lineTo(4.4f, 16.9f)
+            lineTo(5.5f, 15.1f)
+            lineTo(4.8f, 13.3f)
+            lineTo(2.8f, 12.7f)
+            lineTo(2.8f, 11.3f)
+            lineTo(4.8f, 10.7f)
+            lineTo(5.5f, 8.9f)
+            lineTo(4.4f, 7.1f)
+            lineTo(5.8f, 5.7f)
+            lineTo(7.6f, 6.8f)
+            lineTo(9.4f, 6.1f)
+            lineTo(10f, 4f)
+            close()
+            // Center hole
+            moveTo(14.8f, 12f)
+            arcTo(2.8f, 2.8f, 0f, isMoreThanHalf = true, isPositiveArc = true, 9.2f, 12f)
+            arcTo(2.8f, 2.8f, 0f, isMoreThanHalf = true, isPositiveArc = true, 14.8f, 12f)
+        }
+    }
+
+    val Delete: ImageVector by lazy {
+        thinIcon("Delete") {
+            moveTo(5.5f, 7f)
+            horizontalLineTo(18.5f)
+            moveTo(9.5f, 7f)
+            verticalLineTo(5f)
+            horizontalLineTo(14.5f)
+            verticalLineTo(7f)
+            moveTo(7.5f, 7f)
+            lineTo(8.3f, 19f)
+            horizontalLineTo(15.7f)
+            lineTo(16.5f, 7f)
+            moveTo(10.5f, 10.5f)
+            verticalLineTo(16f)
+            moveTo(13.5f, 10.5f)
+            verticalLineTo(16f)
+        }
+    }
+
+    val VisibilityOff: ImageVector by lazy {
+        thinIcon("VisibilityOff") {
+            moveTo(4.5f, 4.5f)
+            lineTo(19.5f, 19.5f)
+            moveTo(6.5f, 8.8f)
+            curveTo(5.1f, 9.9f, 4.2f, 11.2f, 3.8f, 12f)
+            curveTo(5.2f, 14.8f, 8.2f, 17f, 12f, 17f)
+            curveTo(13.2f, 17f, 14.3f, 16.7f, 15.3f, 16.3f)
+            moveTo(9.5f, 7.3f)
+            curveTo(10.3f, 7.1f, 11.1f, 7f, 12f, 7f)
+            curveTo(15.8f, 7f, 18.8f, 9.2f, 20.2f, 12f)
+            curveTo(19.7f, 12.9f, 19f, 13.8f, 18.1f, 14.6f)
+        }
+    }
+}

@@ -20,13 +20,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.MenuBook
-import androidx.compose.material.icons.outlined.Computer
-import androidx.compose.material.icons.outlined.Download
-import androidx.compose.material.icons.outlined.PhoneAndroid
-import androidx.compose.material.icons.outlined.Settings
-import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -39,6 +32,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ee.browser.ui.theme.EeColor
+import com.ee.browser.ui.theme.EeIcons
 import com.ee.browser.ui.theme.EeSpacing
 import com.ee.browser.ui.theme.EeStrings
 import com.ee.browser.ui.theme.EeTypography
@@ -67,15 +61,15 @@ data class BrowserMenuItem(
  * desktop active → phone icon (“手机版”); otherwise computer (“桌面版”).
  */
 private fun menuItems(str: EeStrings, isDesktopUa: Boolean): List<BrowserMenuItem> = listOf(
-    BrowserMenuItem(BrowserMenuAction.BookmarksHistory, str.bookmarksHistory, Icons.AutoMirrored.Outlined.MenuBook),
+    BrowserMenuItem(BrowserMenuAction.BookmarksHistory, str.bookmarksHistory, EeIcons.MenuBook),
     BrowserMenuItem(
         action = BrowserMenuAction.DesktopUa,
         label = if (isDesktopUa) str.mobileSite else str.desktopSite,
-        icon = if (isDesktopUa) Icons.Outlined.PhoneAndroid else Icons.Outlined.Computer,
+        icon = if (isDesktopUa) EeIcons.PhoneAndroid else EeIcons.Computer,
     ),
-    BrowserMenuItem(BrowserMenuAction.Downloads, str.downloads, Icons.Outlined.Download),
-    BrowserMenuItem(BrowserMenuAction.AdBlock, str.adBlock, Icons.Outlined.Shield),
-    BrowserMenuItem(BrowserMenuAction.Settings, str.settings, Icons.Outlined.Settings),
+    BrowserMenuItem(BrowserMenuAction.Downloads, str.downloads, EeIcons.Download),
+    BrowserMenuItem(BrowserMenuAction.AdBlock, str.adBlock, EeIcons.Shield),
+    BrowserMenuItem(BrowserMenuAction.Settings, str.settings, EeIcons.Settings),
 )
 
 private val DrawerTopShape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp)

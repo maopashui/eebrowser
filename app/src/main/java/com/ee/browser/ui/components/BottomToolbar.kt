@@ -18,16 +18,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.ArrowBack
-import androidx.compose.material.icons.automirrored.outlined.ArrowForward
-import androidx.compose.material.icons.automirrored.outlined.ExitToApp
-import androidx.compose.material.icons.outlined.DarkMode
-import androidx.compose.material.icons.outlined.Home
-import androidx.compose.material.icons.outlined.LightMode
-import androidx.compose.material.icons.outlined.Menu
-import androidx.compose.material.icons.outlined.Share
-import androidx.compose.material.icons.outlined.StarOutline
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Text
@@ -44,6 +34,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ee.browser.ui.theme.EeColor
+import com.ee.browser.ui.theme.EeIcons
 import com.ee.browser.ui.theme.EeShape
 import com.ee.browser.ui.theme.EeSpacing
 import com.ee.browser.ui.theme.EeTypography
@@ -107,23 +98,23 @@ fun BottomToolbar(
 @Composable
 private fun BrowseSlots(mode: BottomToolbarMode.Browse) {
     ToolbarIcon(
-        imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
+        imageVector = EeIcons.ArrowBack,
         contentDescription = "后退",
         onClick = mode.onBack,
         enabled = mode.canGoBack,
     )
     ToolbarIcon(
-        imageVector = Icons.AutoMirrored.Outlined.ArrowForward,
+        imageVector = EeIcons.ArrowForward,
         contentDescription = "前进",
         onClick = mode.onForward,
         enabled = mode.canGoForward,
     )
     ToolbarIcon(
-        imageVector = Icons.Outlined.Home,
+        imageVector = EeIcons.Home,
         contentDescription = "主页",
         onClick = mode.onHome,
     )
-    // Match other toolbar icons: 22dp visual height inside 36dp hit target.
+    // Match other toolbar icons: 1.2dp stroke matches 1.35dp on 24vp scaled to 22dp.
     Box(
         modifier = Modifier
             .size(36.dp)
@@ -135,7 +126,7 @@ private fun BrowseSlots(mode: BottomToolbarMode.Browse) {
                 .height(18.dp)
                 .defaultMinSize(minWidth = 18.dp)
                 .widthIn(max = 28.dp)
-                .border(EeSpacing.ThinBorder, EeColor.TextMuted, EeShape.Micro)
+                .border(1.2.dp, EeColor.TextMuted, EeShape.Micro)
                 .padding(horizontal = 2.dp),
             contentAlignment = Alignment.Center,
         ) {
@@ -151,7 +142,7 @@ private fun BrowseSlots(mode: BottomToolbarMode.Browse) {
         }
     }
     ToolbarIcon(
-        imageVector = Icons.Outlined.Menu,
+        imageVector = EeIcons.Menu,
         contentDescription = "菜单",
         onClick = mode.onMenu,
     )
@@ -160,17 +151,17 @@ private fun BrowseSlots(mode: BottomToolbarMode.Browse) {
 @Composable
 private fun MenuSlots(mode: BottomToolbarMode.Menu) {
     ToolbarIcon(
-        imageVector = Icons.Outlined.Share,
+        imageVector = EeIcons.Share,
         contentDescription = "分享",
         onClick = mode.onShare,
     )
     ToolbarIcon(
-        imageVector = if (mode.isNightMode) Icons.Outlined.LightMode else Icons.Outlined.DarkMode,
+        imageVector = if (mode.isNightMode) EeIcons.LightMode else EeIcons.DarkMode,
         contentDescription = if (mode.isNightMode) "日间模式" else "夜间模式",
         onClick = mode.onNightMode,
     )
     ToolbarIcon(
-        imageVector = Icons.AutoMirrored.Outlined.ExitToApp,
+        imageVector = EeIcons.ExitToApp,
         contentDescription = "退出",
         onClick = mode.onExit,
         tint = EeColor.Error,
@@ -180,7 +171,7 @@ private fun MenuSlots(mode: BottomToolbarMode.Menu) {
         onFavoriteToHome = mode.onFavoriteToHome,
     )
     ToolbarIcon(
-        imageVector = Icons.Outlined.Menu,
+        imageVector = EeIcons.Menu,
         contentDescription = "关闭菜单",
         onClick = mode.onCloseMenu,
     )
@@ -209,7 +200,7 @@ private fun FavoriteToolbarButton(
             contentAlignment = Alignment.Center,
         ) {
             BrowserIcon(
-                imageVector = Icons.Outlined.StarOutline,
+                imageVector = EeIcons.StarOutline,
                 contentDescription = str.favorite,
                 tint = EeColor.TextMuted,
                 size = 22.dp,

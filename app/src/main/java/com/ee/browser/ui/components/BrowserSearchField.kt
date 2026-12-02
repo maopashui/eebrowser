@@ -10,8 +10,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -25,6 +23,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.ee.browser.ui.theme.EeColor
+import com.ee.browser.ui.theme.EeIcons
 import com.ee.browser.ui.theme.EeShape
 import com.ee.browser.ui.theme.EeSpacing
 import com.ee.browser.ui.theme.EeTypography
@@ -59,7 +58,7 @@ fun BrowserSearchField(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         BrowserIcon(
-            imageVector = Icons.Outlined.Search,
+            imageVector = EeIcons.Search,
             contentDescription = null,
             tint = EeColor.TextMuted,
             size = 16.dp,

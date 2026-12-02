@@ -15,12 +15,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material.icons.outlined.Lock
-import androidx.compose.material.icons.outlined.Public
-import androidx.compose.material.icons.outlined.Refresh
-import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -36,6 +30,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.ee.browser.ui.theme.EeColor
+import com.ee.browser.ui.theme.EeIcons
 import com.ee.browser.ui.theme.EeShape
 import com.ee.browser.ui.theme.EeSpacing
 import com.ee.browser.ui.theme.EeTypography
@@ -79,7 +74,7 @@ fun AddressBar(
         ) {
             if (isEditing) {
                 BrowserIconButton(
-                    imageVector = Icons.Outlined.Search,
+                    imageVector = EeIcons.Search,
                     contentDescription = "切换搜索引擎",
                     onClick = onSearchEngineClick,
                     tint = EeColor.TextMuted,
@@ -87,13 +82,13 @@ fun AddressBar(
             } else {
                 when (sslState) {
                     SslDisplayState.Secure -> BrowserIcon(
-                        imageVector = Icons.Outlined.Lock,
+                        imageVector = EeIcons.Lock,
                         contentDescription = "安全连接",
                         tint = EeColor.TextMuted,
                         size = 18.dp,
                     )
                     SslDisplayState.Insecure -> BrowserIcon(
-                        imageVector = Icons.Outlined.Public,
+                        imageVector = EeIcons.Public,
                         contentDescription = "不安全连接",
                         tint = EeColor.TextMuted,
                         size = 18.dp,
@@ -134,7 +129,7 @@ fun AddressBar(
                 )
                 if (editText.isNotEmpty()) {
                     BrowserIconButton(
-                        imageVector = Icons.Outlined.Close,
+                        imageVector = EeIcons.Close,
                         contentDescription = str.clearInput,
                         onClick = { onEditTextChange("") },
                         tint = EeColor.TextMuted,
@@ -168,14 +163,14 @@ fun AddressBar(
                 if (!isHomePage) {
                     if (isLoading) {
                         BrowserIconButton(
-                            imageVector = Icons.Outlined.Close,
+                            imageVector = EeIcons.Close,
                             contentDescription = "停止加载",
                             onClick = onStopLoading,
                             tint = EeColor.TextMuted,
                         )
                     } else {
                         BrowserIconButton(
-                            imageVector = Icons.Outlined.Refresh,
+                            imageVector = EeIcons.Refresh,
                             contentDescription = "刷新",
                             onClick = onReload,
                             tint = EeColor.TextMuted,

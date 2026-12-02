@@ -12,10 +12,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Delete
-import androidx.compose.material.icons.outlined.Star
-import androidx.compose.material.icons.outlined.StarBorder
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
@@ -41,6 +37,7 @@ import com.ee.browser.ui.components.BrowserPanelScaffold
 import com.ee.browser.ui.components.EmptyState
 import com.ee.browser.ui.components.SimpleListItem
 import com.ee.browser.ui.theme.EeColor
+import com.ee.browser.ui.theme.EeIcons
 import com.ee.browser.ui.theme.EeSpacing
 import com.ee.browser.ui.theme.EeTypography
 import com.ee.browser.ui.theme.LocalEeStrings
@@ -78,7 +75,7 @@ fun BookmarksHistoryPanel(
         trailing = {
             if (tab == LibraryTab.History && history.isNotEmpty()) {
                 BrowserIconButton(
-                    imageVector = Icons.Outlined.Delete,
+                    imageVector = EeIcons.Delete,
                     contentDescription = "清空历史",
                     onClick = { confirmClearHistory = true },
                     tint = EeColor.TextMuted,
@@ -195,7 +192,7 @@ fun DownloadsPanel(
         trailing = {
             if (downloads.isNotEmpty()) {
                 BrowserIconButton(
-                    imageVector = Icons.Outlined.Delete,
+                    imageVector = EeIcons.Delete,
                     contentDescription = "清空记录",
                     onClick = { confirmClear = true },
                     tint = EeColor.TextMuted,
@@ -324,13 +321,13 @@ private fun BookmarkRow(
             )
         }
         BrowserIconButton(
-            imageVector = if (item.isShortcut) Icons.Outlined.Star else Icons.Outlined.StarBorder,
+            imageVector = if (item.isShortcut) EeIcons.StarFilled else EeIcons.StarOutline,
             contentDescription = if (item.isShortcut) "取消主页快捷" else "设为主页快捷",
             onClick = onToggleShortcut,
             tint = if (item.isShortcut) EeColor.Accent else EeColor.TextMuted,
         )
         BrowserIconButton(
-            imageVector = Icons.Outlined.Delete,
+            imageVector = EeIcons.Delete,
             contentDescription = "删除书签",
             onClick = onDelete,
             tint = EeColor.TextMuted,
@@ -384,7 +381,7 @@ private fun DownloadRow(
                 )
             } else {
                 BrowserIconButton(
-                    imageVector = Icons.Outlined.Delete,
+                    imageVector = EeIcons.Delete,
                     contentDescription = "删除记录",
                     onClick = onDelete,
                     tint = EeColor.TextMuted,
