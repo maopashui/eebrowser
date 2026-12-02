@@ -45,6 +45,14 @@ class EeWebViewClient(
         )
     }
 
+    override fun onPageCommitVisible(view: WebView?, url: String?) {
+        val u = url.orEmpty()
+        onEvent(WebViewEvent.PageCommitVisible(tabId = tabId, url = u))
+        if (view != null) {
+            onPageReady(view, u)
+        }
+    }
+
     override fun onPageFinished(view: WebView?, url: String?) {
         val u = url.orEmpty()
         onEvent(

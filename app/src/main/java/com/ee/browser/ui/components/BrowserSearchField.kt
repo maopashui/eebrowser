@@ -28,6 +28,7 @@ import com.ee.browser.ui.theme.EeColor
 import com.ee.browser.ui.theme.EeShape
 import com.ee.browser.ui.theme.EeSpacing
 import com.ee.browser.ui.theme.EeTypography
+import com.ee.browser.ui.theme.LocalEeStrings
 
 /**
  * Home-page search field — edits in place (does not steal focus to the top omnibox).
@@ -38,9 +39,11 @@ fun BrowserSearchField(
     onValueChange: (String) -> Unit,
     onSubmit: (String) -> Unit,
     modifier: Modifier = Modifier,
-    placeholder: String = "在互联网上搜索或输入网址...",
+    placeholder: String? = null,
     requestFocus: Boolean = false,
 ) {
+    val str = LocalEeStrings.current
+    val effectivePlaceholder = placeholder ?: str.homeSearchHint
     val focusRequester = remember { FocusRequester() }
     LaunchedEffect(requestFocus) {
         if (requestFocus) focusRequester.requestFocus()
@@ -50,7 +53,7 @@ fun BrowserSearchField(
         modifier = modifier
             .fillMaxWidth()
             .height(48.dp)
-            .border(EeSpacing.Hairline, EeColor.Hairline, EeShape.Lg)
+            .border(EeSpacing.ThinBorder, EeColor.HairlineStrong, EeShape.Lg)
             .background(EeColor.SurfaceContainerLowest, EeShape.Lg)
             .padding(horizontal = EeSpacing.Md),
         verticalAlignment = Alignment.CenterVertically,
@@ -80,7 +83,7 @@ fun BrowserSearchField(
                 Box(contentAlignment = Alignment.CenterStart) {
                     if (value.isEmpty()) {
                         Text(
-                            text = placeholder,
+                            text = effectivePlaceholder,
                             style = EeTypography.bodySmall.copy(color = EeColor.TextMuted),
                         )
                     }

@@ -14,4 +14,5 @@ data class TabWebState(
     val errorMessage: String? = null,
     val isHome: Boolean = true,
     val isPrivate: Boolean = false,
+    val awaitingFirstPaint: Boolean = false,
 )

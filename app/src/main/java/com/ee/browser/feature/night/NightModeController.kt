@@ -1,15 +1,22 @@
 package com.ee.browser.feature.night
 
 import android.webkit.WebView
+import androidx.webkit.WebSettingsCompat
+import androidx.webkit.WebViewFeature
 
 /**
- * Page dark adaptation via CSS injection — not a global invert filter.
+ * Page dark adaptation via WebView algorithmic darkening + CSS injection.
  */
 class NightModeController {
     @Volatile
     var pageNightEnabled: Boolean = false
 
     fun applyPageNightIfNeeded(webView: WebView) {
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.ALGORITHMIC_DARKENING)) {
+            runCatching {
+                WebSettingsCompat.setAlgorithmicDarkeningAllowed(webView.settings, pageNightEnabled)
+            }
+        }
         if (!pageNightEnabled) {
             webView.evaluateJavascript(REMOVE_SCRIPT, null)
             return
@@ -22,35 +29,37 @@ class NightModeController {
 
         private val INJECT_SCRIPT = """
             (function() {
-              if (document.getElementById('$STYLE_ID')) return;
-              var s = document.createElement('style');
-              s.id = '$STYLE_ID';
+              var s = document.getElementById('$STYLE_ID');
+              if (!s) {
+                s = document.createElement('style');
+                s.id = '$STYLE_ID';
+                (document.head || document.documentElement).appendChild(s);
+              }
               s.textContent = `
-                :root { color-scheme: dark; }
+                :root { color-scheme: dark !important; }
                 html, body {
                   background-color: #121212 !important;
-                  color: #e8e8e8 !important;
+                  color: #e4e4e7 !important;
                 }
-                body * {
-                  border-color: #3a3a3a !important;
+                body, div, main, section, article, aside, header, footer, nav, ul, ol, li, table, tr, td, th, form, fieldset, dialog {
+                  background-color: #121212 !important;
+                  color: #e4e4e7 !important;
+                  border-color: #2e3033 !important;
                 }
-                a { color: #8ab4f8 !important; }
+                a, a * { color: #8ab4f8 !important; }
                 input, textarea, select, button {
-                  background-color: #1e1e1e !important;
-                  color: #e8e8e8 !important;
+                  background-color: #1e2022 !important;
+                  color: #e4e4e7 !important;
+                  border-color: #3a3d40 !important;
                 }
-                img, video, canvas, svg {
+                img, video, canvas, picture {
+                  background-color: transparent !important;
                   opacity: 0.92;
                 }
-                [style*="background-color: white"],
-                [style*="background-color:#fff"],
-                [style*="background-color: #fff"],
-                [style*="background: white"],
-                [style*="background:#fff"] {
-                  background-color: #1a1a1a !important;
+                svg {
+                  background-color: transparent !important;
                 }
               `;
-              (document.head || document.documentElement).appendChild(s);
             })();
         """.trimIndent()
 

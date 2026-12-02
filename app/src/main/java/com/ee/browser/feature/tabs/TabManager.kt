@@ -24,7 +24,7 @@ class TabManager(
 
     private val _tabs = MutableStateFlow(
         if (initialTabs.isEmpty()) {
-            listOf(Tab(id = nextId(private = false), title = "主页", isHome = true))
+            listOf(newHomeTab())
         } else {
             initialTabs
         },
@@ -79,7 +79,7 @@ class TabManager(
         val closed = listOf(target.id to target.isPrivate)
 
         if (remaining.isEmpty()) {
-            val fresh = Tab(id = nextId(private = false), title = "主页", isHome = true)
+            val fresh = newHomeTab()
             _tabs.value = listOf(fresh)
             _activeTabId.value = fresh.id
             lastNormalActiveId = fresh.id
@@ -100,7 +100,7 @@ class TabManager(
 
     fun closeAll(): List<Pair<String, Boolean>> {
         val closed = _tabs.value.map { it.id to it.isPrivate }
-        val fresh = Tab(id = nextId(private = false), title = "主页", isHome = true)
+        val fresh = newHomeTab()
         _tabs.value = listOf(fresh)
         _activeTabId.value = fresh.id
         lastNormalActiveId = fresh.id
@@ -146,7 +146,7 @@ class TabManager(
                 useDesktopUa = it.useDesktopUa,
             )
         }.ifEmpty {
-            listOf(Tab(id = nextId(private = false), title = "主页", isHome = true))
+            listOf(newHomeTab())
         }
         restored.forEach { tab ->
             val num = tab.id.filter { it.isDigit() }.toIntOrNull() ?: 0
@@ -180,6 +180,9 @@ class TabManager(
             activeTabId = activeNormalId,
         )
     }
+
+    private fun newHomeTab(): Tab =
+        Tab(id = nextId(private = false), title = "主页", isHome = true)
 
     private fun nextId(private: Boolean): String {
         val n = seq.getAndIncrement()

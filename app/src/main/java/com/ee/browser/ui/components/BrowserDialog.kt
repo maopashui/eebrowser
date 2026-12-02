@@ -29,6 +29,42 @@ fun BrowserDialog(
     onConfirm: () -> Unit,
     onDismiss: () -> Unit,
 ) {
+    BrowserDialog(
+        title = title,
+        onDismiss = onDismiss,
+        actions = {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                BrowserDialogAction(
+                    text = dismissText,
+                    onClick = onDismiss,
+                    muted = true,
+                )
+                BrowserDialogAction(
+                    text = confirmText,
+                    onClick = onConfirm,
+                    destructive = confirmDestructive,
+                )
+            }
+        },
+    ) {
+        Text(
+            text = message,
+            style = EeTypography.bodyMedium.copy(color = EeColor.TextMuted),
+        )
+    }
+}
+
+@Composable
+fun BrowserDialog(
+    title: String,
+    onDismiss: () -> Unit,
+    actions: @Composable () -> Unit,
+    content: @Composable () -> Unit,
+) {
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = true),
@@ -42,32 +78,29 @@ fun BrowserDialog(
             verticalArrangement = Arrangement.spacedBy(EeSpacing.Md),
         ) {
             Text(text = title, style = EeTypography.titleMedium)
-            Text(
-                text = message,
-                style = EeTypography.bodyMedium.copy(color = EeColor.TextMuted),
-            )
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = dismissText,
-                    style = EeTypography.labelLarge.copy(color = EeColor.TextMuted),
-                    modifier = Modifier
-                        .clickable(onClick = onDismiss)
-                        .padding(horizontal = EeSpacing.Md, vertical = EeSpacing.Sm),
-                )
-                Text(
-                    text = confirmText,
-                    style = EeTypography.labelLarge.copy(
-                        color = if (confirmDestructive) EeColor.Error else EeColor.TextPrimary,
-                    ),
-                    modifier = Modifier
-                        .clickable(onClick = onConfirm)
-                        .padding(horizontal = EeSpacing.Md, vertical = EeSpacing.Sm),
-                )
-            }
+            content()
+            actions()
         }
     }
+}
+
+@Composable
+fun BrowserDialogAction(
+    text: String,
+    onClick: () -> Unit,
+    muted: Boolean = false,
+    destructive: Boolean = false,
+) {
+    val color = when {
+        destructive -> EeColor.Error
+        muted -> EeColor.TextMuted
+        else -> EeColor.TextPrimary
+    }
+    Text(
+        text = text,
+        style = EeTypography.labelLarge.copy(color = color),
+        modifier = Modifier
+            .clickable(onClick = onClick)
+            .padding(horizontal = EeSpacing.Md, vertical = EeSpacing.Sm),
+    )
 }

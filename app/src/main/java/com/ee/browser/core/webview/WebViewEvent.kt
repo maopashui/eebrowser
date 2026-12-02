@@ -11,6 +11,11 @@ sealed interface WebViewEvent {
         val sslState: SslState,
     ) : WebViewEvent
 
+    data class PageCommitVisible(
+        override val tabId: String,
+        val url: String,
+    ) : WebViewEvent
+
     data class PageFinished(
         override val tabId: String,
         val url: String,

@@ -40,7 +40,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ee.browser.ui.theme.EeColor
 import com.ee.browser.ui.theme.EeSpacing
+import com.ee.browser.ui.theme.EeStrings
 import com.ee.browser.ui.theme.EeTypography
+import com.ee.browser.ui.theme.LocalEeStrings
 
 enum class BrowserMenuAction {
     BookmarksHistory,
@@ -64,16 +66,16 @@ data class BrowserMenuItem(
  * Menu grid items. UA cell shows the *target* mode:
  * desktop active → phone icon (“手机版”); otherwise computer (“桌面版”).
  */
-private fun menuItems(isDesktopUa: Boolean): List<BrowserMenuItem> = listOf(
-    BrowserMenuItem(BrowserMenuAction.BookmarksHistory, "书签/历史", Icons.AutoMirrored.Outlined.MenuBook),
+private fun menuItems(str: EeStrings, isDesktopUa: Boolean): List<BrowserMenuItem> = listOf(
+    BrowserMenuItem(BrowserMenuAction.BookmarksHistory, str.bookmarksHistory, Icons.AutoMirrored.Outlined.MenuBook),
     BrowserMenuItem(
         action = BrowserMenuAction.DesktopUa,
-        label = if (isDesktopUa) "手机版" else "桌面版",
+        label = if (isDesktopUa) str.mobileSite else str.desktopSite,
         icon = if (isDesktopUa) Icons.Outlined.PhoneAndroid else Icons.Outlined.Computer,
     ),
-    BrowserMenuItem(BrowserMenuAction.Downloads, "下载", Icons.Outlined.Download),
-    BrowserMenuItem(BrowserMenuAction.AdBlock, "Adblock", Icons.Outlined.Shield),
-    BrowserMenuItem(BrowserMenuAction.Settings, "设置", Icons.Outlined.Settings),
+    BrowserMenuItem(BrowserMenuAction.Downloads, str.downloads, Icons.Outlined.Download),
+    BrowserMenuItem(BrowserMenuAction.AdBlock, str.adBlock, Icons.Outlined.Shield),
+    BrowserMenuItem(BrowserMenuAction.Settings, str.settings, Icons.Outlined.Settings),
 )
 
 private val DrawerTopShape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp)
@@ -140,7 +142,7 @@ fun BrowserMenuDrawer(
                         )
                     }
 
-                    val rows = menuItems(isDesktopUa).chunked(5)
+                    val rows = menuItems(LocalEeStrings.current, isDesktopUa).chunked(5)
                     rows.forEach { row ->
                         Row(
                             modifier = Modifier

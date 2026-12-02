@@ -29,7 +29,7 @@ class TabSnapshotStore(
         when {
             !raw.isNullOrBlank() -> parseSession(raw)
             !prefs[legacyKey].isNullOrBlank() -> TabsSessionSnapshot(
-                tabs = parseLegacyTabs(prefs[legacyKey].orEmpty()),
+                tabs = parseTabsArray(prefs[legacyKey].orEmpty()),
                 activeTabId = null,
             )
             else -> TabsSessionSnapshot(tabs = emptyList(), activeTabId = null)
@@ -45,16 +45,7 @@ class TabSnapshotStore(
 
     private fun encodeSession(session: TabsSessionSnapshot): String {
         val tabsArr = JSONArray()
-        session.tabs.forEach { snap ->
-            tabsArr.put(
-                JSONObject()
-                    .put("id", snap.id)
-                    .put("title", snap.title)
-                    .put("url", snap.url)
-                    .put("isHome", snap.isHome)
-                    .put("useDesktopUa", snap.useDesktopUa),
-            )
-        }
+        session.tabs.forEach { tabsArr.put(it.toJson()) }
         return JSONObject()
             .put("activeTabId", session.activeTabId)
             .put("tabs", tabsArr)
@@ -63,45 +54,35 @@ class TabSnapshotStore(
 
     private fun parseSession(raw: String): TabsSessionSnapshot = runCatching {
         val root = JSONObject(raw)
-        val arr = root.optJSONArray("tabs") ?: JSONArray()
-        val tabs = buildList {
-            for (i in 0 until arr.length()) {
-                val obj = arr.getJSONObject(i)
-                add(
-                    TabSnapshot(
-                        id = obj.optString("id"),
-                        title = obj.optString("title"),
-                        url = obj.optString("url"),
-                        isHome = obj.optBoolean("isHome", obj.optString("url").isBlank()),
-                        useDesktopUa = obj.optBoolean("useDesktopUa", false),
-                    ),
-                )
-            }
-        }.filter { it.id.isNotBlank() }
         TabsSessionSnapshot(
-            tabs = tabs,
+            tabs = parseTabsArray(root.optJSONArray("tabs") ?: JSONArray()),
             activeTabId = root.optString("activeTabId").ifBlank { null },
         )
     }.getOrDefault(TabsSessionSnapshot(emptyList(), null))
 
-    private fun parseLegacyTabs(raw: String): List<TabSnapshot> {
+    private fun parseTabsArray(raw: String): List<TabSnapshot> {
         if (raw.isBlank()) return emptyList()
-        return runCatching {
-            val arr = JSONArray(raw)
-            buildList {
-                for (i in 0 until arr.length()) {
-                    val obj = arr.getJSONObject(i)
-                    add(
-                        TabSnapshot(
-                            id = obj.optString("id"),
-                            title = obj.optString("title"),
-                            url = obj.optString("url"),
-                            isHome = obj.optBoolean("isHome", obj.optString("url").isBlank()),
-                            useDesktopUa = obj.optBoolean("useDesktopUa", false),
-                        ),
-                    )
-                }
-            }.filter { it.id.isNotBlank() }
-        }.getOrDefault(emptyList())
+        return runCatching { parseTabsArray(JSONArray(raw)) }.getOrDefault(emptyList())
     }
+
+    private fun parseTabsArray(arr: JSONArray): List<TabSnapshot> = buildList {
+        for (i in 0 until arr.length()) {
+            add(arr.getJSONObject(i).toTabSnapshot())
+        }
+    }.filter { it.id.isNotBlank() }
+
+    private fun TabSnapshot.toJson(): JSONObject = JSONObject()
+        .put("id", id)
+        .put("title", title)
+        .put("url", url)
+        .put("isHome", isHome)
+        .put("useDesktopUa", useDesktopUa)
+
+    private fun JSONObject.toTabSnapshot(): TabSnapshot = TabSnapshot(
+        id = optString("id"),
+        title = optString("title"),
+        url = optString("url"),
+        isHome = optBoolean("isHome", optString("url").isBlank()),
+        useDesktopUa = optBoolean("useDesktopUa", false),
+    )
 }

@@ -50,6 +50,7 @@ import com.ee.browser.ui.theme.EeColor
 import com.ee.browser.ui.theme.EeShape
 import com.ee.browser.ui.theme.EeSpacing
 import com.ee.browser.ui.theme.EeTypography
+import com.ee.browser.ui.theme.LocalEeStrings
 
 data class TabListItem(
     val id: String,
@@ -188,7 +189,7 @@ fun TabSwitcherDrawer(
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         Text(
-                            text = "全部删除",
+                            text = LocalEeStrings.current.closeAllTabs,
                             style = EeTypography.labelLarge.copy(color = EeColor.Error),
                             modifier = Modifier
                                 .border(
@@ -218,7 +219,7 @@ fun TabSwitcherDrawer(
                                 size = 14.dp,
                             )
                             Text(
-                                text = "无痕标签",
+                                text = LocalEeStrings.current.newPrivateTab,
                                 style = EeTypography.labelLarge.copy(color = EeColor.TextPrimary),
                             )
                         }
@@ -238,7 +239,7 @@ fun TabSwitcherDrawer(
                                 size = 16.dp,
                             )
                             Text(
-                                text = "新建标签",
+                                text = LocalEeStrings.current.newTab,
                                 style = EeTypography.labelLarge.copy(color = EeColor.OnPrimary),
                             )
                         }

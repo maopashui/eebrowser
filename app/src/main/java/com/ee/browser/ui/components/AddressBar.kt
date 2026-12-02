@@ -39,6 +39,7 @@ import com.ee.browser.ui.theme.EeColor
 import com.ee.browser.ui.theme.EeShape
 import com.ee.browser.ui.theme.EeSpacing
 import com.ee.browser.ui.theme.EeTypography
+import com.ee.browser.ui.theme.LocalEeStrings
 
 enum class SslDisplayState {
     Secure,
@@ -66,6 +67,7 @@ fun AddressBar(
     /** Home tab: blank title area, no refresh/stop control. */
     isHomePage: Boolean = false,
 ) {
+    val str = LocalEeStrings.current
     Column(modifier = modifier.fillMaxWidth().background(EeColor.SurfaceContainerLowest)) {
         Row(
             modifier = Modifier
@@ -117,14 +119,12 @@ fun AddressBar(
                     modifier = Modifier
                         .weight(1f)
                         .focusRequester(focusRequester)
-                        .border(EeSpacing.Hairline, EeColor.Accent, EeShape.Default)
-                        .background(EeColor.SurfaceContainerLowest, EeShape.Default)
-                        .padding(horizontal = EeSpacing.Sm, vertical = EeSpacing.Xs),
+                        .padding(horizontal = EeSpacing.Xs, vertical = EeSpacing.Xs),
                     decorationBox = { inner ->
                         Box(contentAlignment = Alignment.CenterStart) {
                             if (editText.isEmpty()) {
                                 Text(
-                                    text = "搜索或输入网址",
+                                    text = str.searchOrUrlHint,
                                     style = EeTypography.bodyMedium.copy(color = EeColor.TextMuted),
                                 )
                             }
@@ -132,14 +132,16 @@ fun AddressBar(
                         }
                     },
                 )
-                BrowserIconButton(
-                    imageVector = Icons.Outlined.Close,
-                    contentDescription = "取消编辑",
-                    onClick = onCancelEdit,
-                    tint = EeColor.TextMuted,
-                )
+                if (editText.isNotEmpty()) {
+                    BrowserIconButton(
+                        imageVector = Icons.Outlined.Close,
+                        contentDescription = str.clearInput,
+                        onClick = { onEditTextChange("") },
+                        tint = EeColor.TextMuted,
+                    )
+                }
                 Text(
-                    text = "前往",
+                    text = str.go,
                     style = EeTypography.labelLarge.copy(color = EeColor.TextPrimary),
                     modifier = Modifier
                         .clickable { onSubmit(editText) }
@@ -147,14 +149,14 @@ fun AddressBar(
                 )
             } else {
                 val display = when {
-                    isHomePage -> ""
+                    isHomePage -> str.home
                     title.isNotBlank() -> title
                     else -> url
                 }
                 Text(
                     text = display,
                     style = EeTypography.bodyMedium.copy(
-                        color = if (display.isBlank()) EeColor.TextMuted else EeColor.TextPrimary,
+                        color = if (isHomePage || display.isBlank()) EeColor.TextMuted else EeColor.TextPrimary,
                     ),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -169,12 +171,14 @@ fun AddressBar(
                             imageVector = Icons.Outlined.Close,
                             contentDescription = "停止加载",
                             onClick = onStopLoading,
+                            tint = EeColor.TextMuted,
                         )
                     } else {
                         BrowserIconButton(
                             imageVector = Icons.Outlined.Refresh,
                             contentDescription = "刷新",
                             onClick = onReload,
+                            tint = EeColor.TextMuted,
                         )
                     }
                 } else {

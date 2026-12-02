@@ -3,6 +3,10 @@ package com.ee.browser.ui.pages
 import android.app.Activity
 import android.content.Intent
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -34,7 +38,6 @@ import com.ee.browser.core.webview.WebViewManager
 import com.ee.browser.data.db.EeDatabase
 import com.ee.browser.data.preferences.BrowserSettings
 import com.ee.browser.data.preferences.BrowserSettingsStore
-import com.ee.browser.data.preferences.SearchEngineStore
 import com.ee.browser.data.preferences.TabSnapshotStore
 import com.ee.browser.feature.adblock.AdBlockEngine
 import com.ee.browser.feature.bookmark.BookmarkRepository
@@ -44,7 +47,6 @@ import com.ee.browser.feature.download.DownloadRepository
 import com.ee.browser.feature.history.HistoryRepository
 import com.ee.browser.feature.night.NightModeController
 import com.ee.browser.feature.privacy.PrivacySessionManager
-import com.ee.browser.feature.search.SearchEngine
 import com.ee.browser.feature.tabs.TabManager
 import com.ee.browser.feature.ua.UaManager
 import com.ee.browser.feature.ua.UaMode
@@ -84,7 +86,10 @@ fun BrowserScreen(
     val settingsStore = remember { BrowserSettingsStore(context) }
     val settings by settingsStore.settings.collectAsState(initial = BrowserSettings())
 
-    EeTheme(darkTheme = settings.uiNightMode) {
+    EeTheme(
+        darkTheme = settings.uiNightMode,
+        language = settings.language,
+    ) {
         BrowserScreenContent(
             modifier = modifier,
             settings = settings,
@@ -117,7 +122,6 @@ private fun BrowserScreenContent(
     val bookmarkRepository = remember { BookmarkRepository(db.bookmarkDao()) }
     val historyRepository = remember { HistoryRepository(db.historyDao()) }
     val downloadRepository = remember { DownloadRepository(db.downloadDao()) }
-    val searchEngineStore = remember { SearchEngineStore(context) }
     val uaManager = remember { UaManager(context) }
     val adBlockEngine = remember { AdBlockEngine(context) }
     val nightModeController = remember { NightModeController() }
@@ -175,13 +179,12 @@ private fun BrowserScreenContent(
             Toast.makeText(context, "已开始下载", Toast.LENGTH_SHORT).show()
         }
         downloadCoordinator.refreshAll()
-        bookmarkRepository.ensureDefaults()
         adBlockEngine.ensureLoaded()
     }
 
     val tabs by tabManager.tabs.collectAsState()
     val selectedTabId by tabManager.activeTabId.collectAsState()
-    val searchEngine by searchEngineStore.engine.collectAsState(initial = SearchEngine.Bing)
+    val searchEngine = settings.searchEngine
     val shortcuts by bookmarkRepository.shortcuts.collectAsState(initial = emptyList())
 
     // Only subscribe to heavy Room lists while their panels are open.
@@ -426,41 +429,89 @@ private fun BrowserScreenContent(
         context.startActivity(Intent.createChooser(send, "分享"))
     }
 
+    var lastBackPressAt by remember { mutableStateOf(0L) }
+    var topBarVisible by remember { mutableStateOf(true) }
+
+    LaunchedEffect(selectedTabId, currentState.isHome) {
+        topBarVisible = true
+    }
+
+    BackHandler {
+        when {
+            showSearchPicker -> showSearchPicker = false
+            showExitConfirm -> showExitConfirm = false
+            showMenu -> showMenu = false
+            showTabs -> showTabs = false
+            isEditing -> isEditing = false
+            overlay != OverlayPanel.None -> overlay = OverlayPanel.None
+            !currentState.isHome && webViewManager.goBack() -> Unit
+            else -> {
+                val now = System.currentTimeMillis()
+                if (now - lastBackPressAt <= 2000L) {
+                    (context as? Activity)?.finish()
+                } else {
+                    lastBackPressAt = now
+                    Toast.makeText(context, "再按一次退出", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+    }
+
     Column(
         modifier = modifier
             .fillMaxSize()
-            .background(EeColor.Background)
-            .windowInsetsPadding(WindowInsets.statusBars),
+            .background(EeColor.Background),
     ) {
         if (overlay == OverlayPanel.None) {
-            AddressBar(
-                title = when {
-                    currentState.isHome -> ""
-                    else -> currentState.title.ifBlank { currentState.url }
-                },
-                url = currentState.url,
-                isEditing = isEditing,
-                editText = editText,
-                sslState = when (currentState.sslState) {
-                    SslState.Secure -> SslDisplayState.Secure
-                    SslState.Insecure -> SslDisplayState.Insecure
-                    SslState.None -> SslDisplayState.None
-                },
-                isLoading = currentState.isLoading,
-                loadingProgress = currentState.progress,
-                isHomePage = currentState.isHome,
-                onStartEdit = {
-                    isEditing = true
-                    editText = if (currentState.isHome) "" else currentState.url
-                },
-                onEditTextChange = { editText = it },
-                onSubmit = { navigate(it) },
-                onCancelEdit = { isEditing = false },
-                onReload = { webViewManager.reload() },
-                onStopLoading = { webViewManager.stopLoading() },
-                onSearchEngineClick = { showSearchPicker = true },
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(EeColor.SurfaceContainerLowest)
+                    .windowInsetsPadding(WindowInsets.statusBars),
             )
-            HorizontalDivider(thickness = EeSpacing.Hairline, color = EeColor.Hairline)
+            AnimatedVisibility(
+                visible = topBarVisible || isEditing || currentState.isHome,
+                enter = expandVertically(),
+                exit = shrinkVertically(),
+            ) {
+                Column {
+                    AddressBar(
+                        title = when {
+                            currentState.isHome -> ""
+                            else -> currentState.title.ifBlank { currentState.url }
+                        },
+                        url = currentState.url,
+                        isEditing = isEditing,
+                        editText = editText,
+                        sslState = when (currentState.sslState) {
+                            SslState.Secure -> SslDisplayState.Secure
+                            SslState.Insecure -> SslDisplayState.Insecure
+                            SslState.None -> SslDisplayState.None
+                        },
+                        isLoading = currentState.isLoading,
+                        loadingProgress = currentState.progress,
+                        isHomePage = currentState.isHome,
+                        onStartEdit = {
+                            isEditing = true
+                            editText = if (currentState.isHome) "" else currentState.url
+                        },
+                        onEditTextChange = { editText = it },
+                        onSubmit = { navigate(it) },
+                        onCancelEdit = { isEditing = false },
+                        onReload = { webViewManager.reload() },
+                        onStopLoading = { webViewManager.stopLoading() },
+                        onSearchEngineClick = { showSearchPicker = true },
+                    )
+                    HorizontalDivider(thickness = EeSpacing.ThinBorder, color = EeColor.Hairline)
+                }
+            }
+        } else {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(EeColor.Background)
+                    .windowInsetsPadding(WindowInsets.statusBars),
+            )
         }
 
         Box(
@@ -514,6 +565,9 @@ private fun BrowserScreenContent(
                         adRuleCount = adBlockEngine.ruleCount(),
                         multiProfileSupported = privacySessionManager.multiProfileSupported,
                         onBack = { overlay = OverlayPanel.None },
+                        onLanguage = { lang ->
+                            scope.launch { settingsStore.setLanguage(lang) }
+                        },
                         onUaMode = { mode ->
                             scope.launch {
                                 settingsStore.setUaMode(mode)
@@ -590,10 +644,24 @@ private fun BrowserScreenContent(
                                 isPrivate = currentTab?.isPrivate == true,
                                 useDesktopUa = currentTab?.useDesktopUa == true,
                             )
-                            WebViewHost(
-                                webView = webView,
-                                modifier = Modifier.fillMaxSize(),
-                            )
+                            Box(modifier = Modifier.fillMaxSize()) {
+                                WebViewHost(
+                                    webView = webView,
+                                    onSwipeBack = { webViewManager.goBack() },
+                                    onSwipeForward = { webViewManager.goForward() },
+                                    onScrollDirectionChanged = { scrollingDown ->
+                                        topBarVisible = !scrollingDown
+                                    },
+                                    modifier = Modifier.fillMaxSize(),
+                                )
+                                if (currentState.awaitingFirstPaint) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .background(EeColor.Background),
+                                    )
+                                }
+                            }
                         }
                     }
 
@@ -649,7 +717,7 @@ private fun BrowserScreenContent(
                                 BrowserMenuAction.Favorite -> addFavorite(asShortcut = false)
                                 BrowserMenuAction.NightMode -> {
                                     scope.launch {
-                                        settingsStore.toggleUiNightMode(settings.uiNightMode)
+                                        settingsStore.toggleNightMode(settings.uiNightMode)
                                     }
                                 }
                                 BrowserMenuAction.Share -> shareCurrent()
@@ -662,7 +730,7 @@ private fun BrowserScreenContent(
         }
 
         if (overlay == OverlayPanel.None) {
-            HorizontalDivider(thickness = EeSpacing.Hairline, color = EeColor.Hairline)
+            HorizontalDivider(thickness = EeSpacing.ThinBorder, color = EeColor.Hairline)
             BottomToolbar(
                 mode = if (showMenu) {
                     BottomToolbarMode.Menu(
@@ -682,7 +750,7 @@ private fun BrowserScreenContent(
                         onNightMode = {
                             showMenu = false
                             scope.launch {
-                                settingsStore.toggleUiNightMode(settings.uiNightMode)
+                                settingsStore.toggleNightMode(settings.uiNightMode)
                             }
                         },
                         onExit = {
@@ -714,7 +782,6 @@ private fun BrowserScreenContent(
                         },
                     )
                 },
-                modifier = Modifier.windowInsetsPadding(WindowInsets.navigationBars),
             )
         }
     }
@@ -724,7 +791,7 @@ private fun BrowserScreenContent(
             current = searchEngine,
             onSelect = { engine ->
                 scope.launch {
-                    searchEngineStore.setEngine(engine)
+                    settingsStore.setSearchEngine(engine)
                     Toast.makeText(context, "搜索引擎：${engine.label}", Toast.LENGTH_SHORT).show()
                 }
             },

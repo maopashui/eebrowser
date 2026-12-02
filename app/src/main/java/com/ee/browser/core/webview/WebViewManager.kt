@@ -189,6 +189,7 @@ class WebViewManager(
         val isPrivate = states[tabId]?.isPrivate == true
         val target = UrlRouter.resolve(url, searchEngineUrl)
         if (target.isEmpty()) return
+        val wasHome = states[tabId]?.isHome == true
         val webView = obtainWebView(tabId, isPrivate)
         updateState(tabId) {
             it.copy(
@@ -197,31 +198,22 @@ class WebViewManager(
                 url = target,
                 isLoading = true,
                 progress = 0f,
+                awaitingFirstPaint = wasHome,
             )
         }
         webView.loadUrl(target)
     }
 
-    override fun goBack(): Boolean {
-        val tabId = activeTabId ?: return false
-        val webView = webViews[tabId] ?: return false
-        if (!webView.canGoBack()) return false
-        webView.goBack()
-        updateState(tabId) {
-            it.copy(
-                canGoBack = webView.canGoBack(),
-                canGoForward = webView.canGoForward(),
-                errorMessage = null,
-            )
-        }
-        return true
-    }
+    override fun goBack(): Boolean = navigateHistory(forward = false)
 
-    override fun goForward(): Boolean {
+    override fun goForward(): Boolean = navigateHistory(forward = true)
+
+    private fun navigateHistory(forward: Boolean): Boolean {
         val tabId = activeTabId ?: return false
         val webView = webViews[tabId] ?: return false
-        if (!webView.canGoForward()) return false
-        webView.goForward()
+        val canNavigate = if (forward) webView.canGoForward() else webView.canGoBack()
+        if (!canNavigate) return false
+        if (forward) webView.goForward() else webView.goBack()
         updateState(tabId) {
             it.copy(
                 canGoBack = webView.canGoBack(),
@@ -242,7 +234,7 @@ class WebViewManager(
     override fun stopLoading() {
         val tabId = activeTabId ?: return
         webViews[tabId]?.stopLoading()
-        updateState(tabId) { it.copy(isLoading = false) }
+        updateState(tabId) { it.copy(isLoading = false, awaitingFirstPaint = false) }
     }
 
     override fun goHome() {
@@ -257,6 +249,7 @@ class WebViewManager(
                 isLoading = false,
                 errorMessage = null,
                 sslState = SslState.None,
+                awaitingFirstPaint = false,
                 canGoBack = webViews[tabId]?.canGoBack() == true,
                 canGoForward = webViews[tabId]?.canGoForward() == true,
             )
@@ -264,6 +257,9 @@ class WebViewManager(
     }
 
     private fun handleEvent(event: WebViewEvent) {
+        // Ignore stale async WebView callbacks (e.g. PageFinished after stopLoading())
+        // once the tab has explicitly navigated back to Home.
+        if (states[event.tabId]?.isHome == true) return
         when (event) {
             is WebViewEvent.PageStarted -> updateState(event.tabId) {
                 it.copy(
@@ -275,6 +271,9 @@ class WebViewManager(
                     isHome = false,
                 )
             }
+            is WebViewEvent.PageCommitVisible -> updateState(event.tabId) {
+                it.copy(awaitingFirstPaint = false)
+            }
             is WebViewEvent.PageFinished -> updateState(event.tabId) {
                 it.copy(
                     url = event.url,
@@ -285,6 +284,7 @@ class WebViewManager(
                     canGoForward = event.canGoForward,
                     sslState = event.sslState,
                     isHome = false,
+                    awaitingFirstPaint = false,
                 )
             }
             is WebViewEvent.Progress -> updateState(event.tabId) {
@@ -305,6 +305,7 @@ class WebViewManager(
                     errorMessage = event.message,
                     url = event.url.ifBlank { it.url },
                     isHome = false,
+                    awaitingFirstPaint = false,
                 )
             }
         }

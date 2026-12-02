@@ -1,5 +1,6 @@
 package com.ee.browser.ui.theme
 
+import android.app.Activity
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
@@ -8,6 +9,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.platform.LocalView
+import androidx.core.view.WindowCompat
 
 private fun lightScheme(c: EeColors) = lightColorScheme(
     primary = c.primary,
@@ -71,18 +74,33 @@ val LocalEeDimens = staticCompositionLocalOf { EeDimens() }
 @Composable
 fun EeTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
+    language: AppLanguage = AppLanguage.Zh,
     content: @Composable () -> Unit,
 ) {
     val colors = if (darkTheme) DarkEeColors else LightEeColors
+    val strings = when (language) {
+        AppLanguage.Zh -> ZhStrings
+        AppLanguage.En -> EnStrings
+    }
+    val view = LocalView.current
     SideEffect {
         EeColor.applyPalette(colors)
+        EeStr.applyLanguage(language)
+        val window = (view.context as? Activity)?.window
+        if (window != null) {
+            val controller = WindowCompat.getInsetsController(window, view)
+            controller.isAppearanceLightStatusBars = !darkTheme
+            controller.isAppearanceLightNavigationBars = !darkTheme
+        }
     }
     EeColor.applyPalette(colors)
+    EeStr.applyLanguage(language)
 
     val colorScheme = if (darkTheme) darkScheme(colors) else lightScheme(colors)
     CompositionLocalProvider(
         LocalEeDimens provides EeDimens(),
         LocalEeColors provides colors,
+        LocalEeStrings provides strings,
     ) {
         MaterialTheme(
             colorScheme = colorScheme,

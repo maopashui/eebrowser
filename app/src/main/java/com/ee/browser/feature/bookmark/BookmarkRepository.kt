@@ -3,30 +3,12 @@ package com.ee.browser.feature.bookmark
 import com.ee.browser.data.db.dao.BookmarkDao
 import com.ee.browser.data.db.entity.BookmarkEntity
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.first
 
 class BookmarkRepository(
     private val dao: BookmarkDao,
 ) {
     val bookmarks: Flow<List<BookmarkEntity>> = dao.observeAll()
     val shortcuts: Flow<List<BookmarkEntity>> = dao.observeShortcuts()
-
-    suspend fun ensureDefaults() {
-        if (dao.count() > 0) return
-        val now = System.currentTimeMillis()
-        dao.insertIgnore(
-            DefaultShortcutSeeds.mapIndexed { index, item ->
-                BookmarkEntity(
-                    title = item.title,
-                    url = item.url,
-                    isShortcut = true,
-                    shortcutOrder = index,
-                    createdAt = now,
-                    updatedAt = now,
-                )
-            },
-        )
-    }
 
     suspend fun addOrUpdate(
         title: String,
@@ -63,7 +45,7 @@ class BookmarkRepository(
     }
 
     suspend fun update(id: Long, title: String, url: String) {
-        val existing = dao.observeAll().first().find { it.id == id } ?: return
+        val existing = dao.findById(id) ?: return
         dao.update(
             existing.copy(
                 title = title.ifBlank { existing.title },
@@ -74,7 +56,7 @@ class BookmarkRepository(
     }
 
     suspend fun setShortcut(id: Long, enabled: Boolean) {
-        val existing = dao.observeAll().first().find { it.id == id } ?: return
+        val existing = dao.findById(id) ?: return
         dao.update(
             existing.copy(
                 isShortcut = enabled,

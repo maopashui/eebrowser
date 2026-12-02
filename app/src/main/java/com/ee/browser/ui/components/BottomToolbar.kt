@@ -9,12 +9,15 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.ArrowForward
@@ -44,6 +47,7 @@ import com.ee.browser.ui.theme.EeColor
 import com.ee.browser.ui.theme.EeShape
 import com.ee.browser.ui.theme.EeSpacing
 import com.ee.browser.ui.theme.EeTypography
+import com.ee.browser.ui.theme.LocalEeStrings
 
 /**
  * Shared browser bottom bar — one layout for browse & menu modes
@@ -77,18 +81,25 @@ fun BottomToolbar(
     mode: BottomToolbarMode,
     modifier: Modifier = Modifier,
 ) {
-    Row(
+    Column(
         modifier = modifier
             .fillMaxWidth()
-            .height(EeSpacing.BottomToolbarHeight)
             .background(EeColor.SurfaceContainerLowest)
-            .padding(horizontal = EeSpacing.Lg),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
+            .windowInsetsPadding(WindowInsets.navigationBars),
     ) {
-        when (mode) {
-            is BottomToolbarMode.Browse -> BrowseSlots(mode)
-            is BottomToolbarMode.Menu -> MenuSlots(mode)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(EeSpacing.BottomToolbarHeight)
+                .padding(horizontal = EeSpacing.Lg)
+                .padding(top = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            when (mode) {
+                is BottomToolbarMode.Browse -> BrowseSlots(mode)
+                is BottomToolbarMode.Menu -> MenuSlots(mode)
+            }
         }
     }
 }
@@ -124,7 +135,7 @@ private fun BrowseSlots(mode: BottomToolbarMode.Browse) {
                 .height(18.dp)
                 .defaultMinSize(minWidth = 18.dp)
                 .widthIn(max = 28.dp)
-                .border(EeSpacing.Hairline, EeColor.TextPrimary, EeShape.Micro)
+                .border(EeSpacing.ThinBorder, EeColor.TextMuted, EeShape.Micro)
                 .padding(horizontal = 2.dp),
             contentAlignment = Alignment.Center,
         ) {
@@ -133,7 +144,7 @@ private fun BrowseSlots(mode: BottomToolbarMode.Browse) {
                 style = EeTypography.labelSmall.copy(
                     fontSize = 10.sp,
                     lineHeight = 12.sp,
-                    color = EeColor.TextPrimary,
+                    color = EeColor.TextMuted,
                 ),
                 maxLines = 1,
             )
@@ -148,10 +159,6 @@ private fun BrowseSlots(mode: BottomToolbarMode.Browse) {
 
 @Composable
 private fun MenuSlots(mode: BottomToolbarMode.Menu) {
-    FavoriteToolbarButton(
-        onFavorite = mode.onFavorite,
-        onFavoriteToHome = mode.onFavoriteToHome,
-    )
     ToolbarIcon(
         imageVector = Icons.Outlined.Share,
         contentDescription = "分享",
@@ -167,6 +174,10 @@ private fun MenuSlots(mode: BottomToolbarMode.Menu) {
         contentDescription = "退出",
         onClick = mode.onExit,
         tint = EeColor.Error,
+    )
+    FavoriteToolbarButton(
+        onFavorite = mode.onFavorite,
+        onFavoriteToHome = mode.onFavoriteToHome,
     )
     ToolbarIcon(
         imageVector = Icons.Outlined.Menu,
@@ -185,6 +196,7 @@ private fun FavoriteToolbarButton(
     onFavoriteToHome: () -> Unit,
 ) {
     var menuOpen by remember { mutableStateOf(false) }
+    val str = LocalEeStrings.current
     Box {
         Box(
             modifier = Modifier
@@ -198,8 +210,8 @@ private fun FavoriteToolbarButton(
         ) {
             BrowserIcon(
                 imageVector = Icons.Outlined.StarOutline,
-                contentDescription = "收藏",
-                tint = EeColor.TextPrimary,
+                contentDescription = str.favorite,
+                tint = EeColor.TextMuted,
                 size = 22.dp,
             )
         }
@@ -210,9 +222,9 @@ private fun FavoriteToolbarButton(
             DropdownMenuItem(
                 text = {
                     Column {
-                        Text("添加书签", style = EeTypography.bodyMedium)
+                        Text(str.addBookmark, style = EeTypography.bodyMedium)
                         Text(
-                            text = "点按也可快速收藏",
+                            text = str.addBookmarkHint,
                             style = EeTypography.labelSmall.copy(color = EeColor.TextMuted),
                         )
                     }
@@ -225,9 +237,9 @@ private fun FavoriteToolbarButton(
             DropdownMenuItem(
                 text = {
                     Column {
-                        Text("添加到主页", style = EeTypography.bodyMedium)
+                        Text(str.addToHome, style = EeTypography.bodyMedium)
                         Text(
-                            text = "显示在主页快捷栏",
+                            text = str.addToHomeHint,
                             style = EeTypography.labelSmall.copy(color = EeColor.TextMuted),
                         )
                     }
@@ -247,7 +259,7 @@ private fun ToolbarIcon(
     contentDescription: String,
     onClick: () -> Unit,
     enabled: Boolean = true,
-    tint: Color = if (enabled) EeColor.TextPrimary else EeColor.TextMuted.copy(alpha = 0.4f),
+    tint: Color = if (enabled) EeColor.TextMuted else EeColor.TextMuted.copy(alpha = 0.35f),
 ) {
     BrowserIconButton(
         imageVector = imageVector,

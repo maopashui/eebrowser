@@ -1,1 +1,25 @@
-# EE Browser — keep rules will be refined in later phases.
+# EE Browser release shrink rules.
+
+# Room
+-keep class * extends androidx.room.RoomDatabase
+-keep @androidx.room.Entity class *
+-keep @androidx.room.Dao interface *
+-keepclassmembers class * {
+    @androidx.room.* <methods>;
+}
+-dontwarn androidx.room.paging.**
+
+# Enum / converters used by Room
+-keepclassmembers enum * {
+    public static **[] values();
+    public static ** valueOf(java.lang.String);
+}
+-keep class com.ee.browser.data.db.** { *; }
+
+# DataStore / Kotlin metadata
+-dontwarn kotlinx.coroutines.**
+
+# WebView / Chromium bindings (defensive)
+-keepclassmembers class * {
+    @android.webkit.JavascriptInterface <methods>;
+}
