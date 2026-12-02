@@ -1,5 +1,6 @@
 package com.ee.browser.ui.pages
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -48,6 +49,10 @@ fun SettingsPanel(
     onReloadAdRules: () -> Unit,
 ) {
     var page by remember { mutableStateOf(SettingsPage.Root) }
+
+    BackHandler(enabled = page != SettingsPage.Root) {
+        page = SettingsPage.Root
+    }
 
     when (page) {
         SettingsPage.Root -> SettingsRootList(

@@ -33,6 +33,7 @@ class WebViewManager(
     private val useDesktopUaByTab = mutableMapOf<String, Boolean>()
     private val hiddenOldUrls = mutableMapOf<String, String>()
     private val revealRunnables = mutableMapOf<String, Runnable>()
+    private val pendingClearHistoryTabs = mutableSetOf<String>()
 
     @Volatile
     var activeTabId: String? = null
@@ -183,6 +184,7 @@ class WebViewManager(
             cancelPendingReveal(tabId, webView)
         }
         hiddenOldUrls.remove(tabId)
+        pendingClearHistoryTabs.remove(tabId)
         val wasPrivate = states[tabId]?.isPrivate == true
         states.remove(tabId)
         useDesktopUaByTab.remove(tabId)
@@ -217,6 +219,7 @@ class WebViewManager(
             // Physically hide WebView before it re-attaches so Chromium never blits
             // the stale previous-page frame while the new URL is still loading.
             hiddenOldUrls[tabId] = webView.url.orEmpty()
+            pendingClearHistoryTabs.add(tabId)
             webView.visibility = View.INVISIBLE
         } else {
             hiddenOldUrls.remove(tabId)
@@ -229,6 +232,8 @@ class WebViewManager(
                 url = target,
                 isLoading = true,
                 progress = 0f,
+                canGoBack = if (wasHome) false else it.canGoBack,
+                canGoForward = if (wasHome) false else it.canGoForward,
                 awaitingFirstPaint = wasHome,
             )
         }
@@ -242,6 +247,7 @@ class WebViewManager(
     private fun navigateHistory(forward: Boolean): Boolean {
         val tabId = activeTabId ?: return false
         val webView = webViews[tabId] ?: return false
+        if (!forward && pendingClearHistoryTabs.contains(tabId)) return false
         val canNavigate = if (forward) webView.canGoForward() else webView.canGoBack()
         if (!canNavigate) return false
         revealWebViewNow(tabId)
@@ -347,8 +353,13 @@ class WebViewManager(
             }
             is WebViewEvent.PageFinished -> {
                 val oldUrl = hiddenOldUrls[event.tabId]
-                if (oldUrl == null || event.url != oldUrl || event.url == states[event.tabId]?.url) {
+                val isNewPage = oldUrl == null || event.url != oldUrl || event.url == states[event.tabId]?.url
+                if (isNewPage) {
                     scheduleRevealWebView(event.tabId, delayMs = 40L)
+                }
+                val clearedHistory = isNewPage && pendingClearHistoryTabs.remove(event.tabId)
+                if (clearedHistory) {
+                    webViews[event.tabId]?.clearHistory()
                 }
                 updateState(event.tabId) {
                     it.copy(
@@ -356,8 +367,8 @@ class WebViewManager(
                         title = event.title.ifBlank { event.url },
                         isLoading = false,
                         progress = 1f,
-                        canGoBack = event.canGoBack,
-                        canGoForward = event.canGoForward,
+                        canGoBack = if (clearedHistory) false else event.canGoBack,
+                        canGoForward = if (clearedHistory) false else event.canGoForward,
                         sslState = event.sslState,
                         isHome = false,
                     )
@@ -370,7 +381,11 @@ class WebViewManager(
                 if (event.title.isBlank()) it else it.copy(title = event.title)
             }
             is WebViewEvent.NavigationCapability -> updateState(event.tabId) {
-                it.copy(canGoBack = event.canGoBack, canGoForward = event.canGoForward)
+                val blocked = pendingClearHistoryTabs.contains(event.tabId)
+                it.copy(
+                    canGoBack = if (blocked) false else event.canGoBack,
+                    canGoForward = if (blocked) false else event.canGoForward,
+                )
             }
             is WebViewEvent.SslChanged -> updateState(event.tabId) {
                 it.copy(sslState = event.sslState)

@@ -63,11 +63,30 @@ object EeIcons {
     }
 
     val Home: ImageVector by lazy {
-        thinIcon("Home") {
-            moveTo(19.2f, 12f)
-            arcTo(7.2f, 7.2f, 0f, isMoreThanHalf = true, isPositiveArc = true, 4.8f, 12f)
-            arcTo(7.2f, 7.2f, 0f, isMoreThanHalf = true, isPositiveArc = true, 19.2f, 12f)
-        }
+        ImageVector.Builder(
+            name = "Home",
+            defaultWidth = 24.dp,
+            defaultHeight = 24.dp,
+            viewportWidth = 24f,
+            viewportHeight = 24f,
+        ).apply {
+            path(
+                fill = null,
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = STROKE_WIDTH,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round,
+            ) {
+                moveTo(19.2f, 12f)
+                arcTo(7.2f, 7.2f, 0f, isMoreThanHalf = true, isPositiveArc = true, 4.8f, 12f)
+                arcTo(7.2f, 7.2f, 0f, isMoreThanHalf = true, isPositiveArc = true, 19.2f, 12f)
+            }
+            path(fill = SolidColor(Color.Black)) {
+                moveTo(13.6f, 12f)
+                arcTo(1.6f, 1.6f, 0f, isMoreThanHalf = true, isPositiveArc = true, 10.4f, 12f)
+                arcTo(1.6f, 1.6f, 0f, isMoreThanHalf = true, isPositiveArc = true, 13.6f, 12f)
+            }
+        }.build()
     }
 
     val Menu: ImageVector by lazy {
