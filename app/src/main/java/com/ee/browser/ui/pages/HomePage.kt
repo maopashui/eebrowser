@@ -1,32 +1,44 @@
 package com.ee.browser.ui.pages
 
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.boundsInParent
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.PlatformTextStyle
+import androidx.compose.ui.text.style.LineHeightStyle
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import com.ee.browser.ui.components.BookmarkEditDialog
 import com.ee.browser.ui.components.BrowserDialog
 import com.ee.browser.ui.components.BrowserSearchField
@@ -34,6 +46,7 @@ import com.ee.browser.ui.theme.EeColor
 import com.ee.browser.ui.theme.EeShape
 import com.ee.browser.ui.theme.EeSpacing
 import com.ee.browser.ui.theme.EeTypography
+import com.ee.browser.ui.theme.LocalEeStrings
 
 data class ShortcutBookmark(
     val id: String,
@@ -42,8 +55,11 @@ data class ShortcutBookmark(
     val glyph: String,
 )
 
+private const val SHORTCUT_COLUMNS = 5
+
 /**
- * Home content: logo, in-place search field, shortcut grid (5 per row).
+ * Home content: logo, in-place search field, shortcut grid (5 per row)
+ * supporting tap to open, long-press to edit, and long-press drag to reorder.
  */
 @Composable
 fun HomePage(
@@ -52,11 +68,25 @@ fun HomePage(
     onShortcutClick: (ShortcutBookmark) -> Unit,
     onShortcutEdit: (ShortcutBookmark, String, String) -> Unit,
     onShortcutDelete: (ShortcutBookmark) -> Unit,
+    onShortcutReorder: (List<Long>) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
+    val str = LocalEeStrings.current
     var searchText by remember { mutableStateOf("") }
     var editing by remember { mutableStateOf<ShortcutBookmark?>(null) }
     var confirmDelete by remember { mutableStateOf<ShortcutBookmark?>(null) }
+
+    var localShortcuts by remember { mutableStateOf(shortcuts) }
+    var draggingIndex by remember { mutableIntStateOf(-1) }
+    var dragOffset by remember { mutableStateOf(Offset.Zero) }
+    var hasReordered by remember { mutableStateOf(false) }
+    val itemBounds = remember { mutableStateMapOf<Int, Rect>() }
+
+    LaunchedEffect(shortcuts) {
+        if (draggingIndex < 0) {
+            localShortcuts = shortcuts
+        }
+    }
 
     Column(
         modifier = modifier
@@ -88,27 +118,125 @@ fun HomePage(
             modifier = Modifier.padding(bottom = 36.dp),
         )
 
-        LazyVerticalGrid(
-            columns = GridCells.Fixed(5),
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(EeSpacing.Sm),
+        val rows = localShortcuts.chunked(SHORTCUT_COLUMNS)
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(bottom = EeSpacing.Lg)
+                .pointerInput(localShortcuts.size) {
+                    detectDragGesturesAfterLongPress(
+                        onDragStart = { startOffset ->
+                            val hit = itemBounds.entries.firstOrNull { (_, rect) ->
+                                rect.contains(startOffset)
+                            }?.key ?: -1
+                            if (hit in localShortcuts.indices) {
+                                draggingIndex = hit
+                                dragOffset = Offset.Zero
+                                hasReordered = false
+                            }
+                        },
+                        onDrag = { change, dragAmount ->
+                            if (draggingIndex !in localShortcuts.indices) return@detectDragGesturesAfterLongPress
+                            change.consume()
+                            dragOffset += dragAmount
+                            val currentRect = itemBounds[draggingIndex] ?: return@detectDragGesturesAfterLongPress
+                            val center = currentRect.center + dragOffset
+                            val targetIndex = itemBounds.entries.firstOrNull { (idx, rect) ->
+                                idx != draggingIndex && rect.contains(center)
+                            }?.key
+                            if (targetIndex != null && targetIndex in localShortcuts.indices) {
+                                val mutable = localShortcuts.toMutableList()
+                                val moved = mutable.removeAt(draggingIndex)
+                                mutable.add(targetIndex, moved)
+                                val targetRect = itemBounds[targetIndex]
+                                localShortcuts = mutable
+                                if (targetRect != null) {
+                                    dragOffset -= (targetRect.center - currentRect.center)
+                                }
+                                draggingIndex = targetIndex
+                                hasReordered = true
+                            }
+                        },
+                        onDragEnd = {
+                            val idx = draggingIndex
+                            val reordered = hasReordered
+                            draggingIndex = -1
+                            dragOffset = Offset.Zero
+                            hasReordered = false
+                            if (reordered) {
+                                val ids = localShortcuts.mapNotNull { it.id.toLongOrNull() }
+                                if (ids.isNotEmpty()) {
+                                    onShortcutReorder(ids)
+                                }
+                            } else if (idx in localShortcuts.indices) {
+                                editing = localShortcuts[idx]
+                            }
+                        },
+                        onDragCancel = {
+                            draggingIndex = -1
+                            dragOffset = Offset.Zero
+                            hasReordered = false
+                            localShortcuts = shortcuts
+                        },
+                    )
+                },
             verticalArrangement = Arrangement.spacedBy(EeSpacing.Md),
-            contentPadding = PaddingValues(bottom = EeSpacing.Lg),
-            userScrollEnabled = false,
         ) {
-            items(shortcuts, key = { it.id }) { item ->
-                ShortcutItem(
-                    item = item,
-                    onClick = { onShortcutClick(item) },
-                    onLongClick = { editing = item },
-                )
+            rows.forEachIndexed { rowIndex, rowItems ->
+                var rowTop by remember(rowIndex) { mutableStateOf(0f) }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .onGloballyPositioned { coords ->
+                            rowTop = coords.positionInParent().y
+                        },
+                    horizontalArrangement = Arrangement.spacedBy(EeSpacing.Sm),
+                ) {
+                    rowItems.forEachIndexed { colIndex, item ->
+                        val flatIndex = rowIndex * SHORTCUT_COLUMNS + colIndex
+                        val isDragging = draggingIndex == flatIndex
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .zIndex(if (isDragging) 1f else 0f)
+                                .onGloballyPositioned { coords ->
+                                    val b = coords.boundsInParent()
+                                    itemBounds[flatIndex] = Rect(
+                                        left = b.left,
+                                        top = rowTop + b.top,
+                                        right = b.right,
+                                        bottom = rowTop + b.bottom,
+                                    )
+                                }
+                                .graphicsLayer {
+                                    if (isDragging) {
+                                        translationX = dragOffset.x
+                                        translationY = dragOffset.y
+                                        scaleX = 1.06f
+                                        scaleY = 1.06f
+                                        alpha = 0.92f
+                                    }
+                                },
+                        ) {
+                            ShortcutItem(
+                                item = item,
+                                onClick = {
+                                    if (draggingIndex < 0) onShortcutClick(item)
+                                },
+                            )
+                        }
+                    }
+                    repeat(SHORTCUT_COLUMNS - rowItems.size) {
+                        Spacer(modifier = Modifier.weight(1f))
+                    }
+                }
             }
         }
     }
 
     editing?.let { target ->
         BookmarkEditDialog(
-            dialogTitle = "编辑快捷方式",
+            dialogTitle = str.editShortcutTitle,
             initialTitle = target.title,
             initialUrl = target.url,
             onSave = { title, url ->
@@ -125,9 +253,9 @@ fun HomePage(
 
     confirmDelete?.let { target ->
         BrowserDialog(
-            title = "删除快捷方式",
-            message = "确定将「${target.title}」从主页移除？书签列表中仍会保留。",
-            confirmText = "删除",
+            title = str.deleteShortcutTitle,
+            message = str.deleteShortcutMessage(target.title),
+            confirmText = str.delete,
             confirmDestructive = true,
             onConfirm = {
                 onShortcutDelete(target)
@@ -138,16 +266,16 @@ fun HomePage(
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun ShortcutItem(
     item: ShortcutBookmark,
     onClick: () -> Unit,
-    onLongClick: () -> Unit,
 ) {
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
-        modifier = Modifier.combinedClickable(onClick = onClick, onLongClick = onLongClick),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick),
     ) {
         Box(
             modifier = Modifier
@@ -163,17 +291,27 @@ private fun ShortcutItem(
                     color = EeColor.TextPrimary,
                 ),
                 maxLines = 1,
+                textAlign = TextAlign.Center,
             )
         }
         Text(
             text = item.title,
             style = EeTypography.labelMedium.copy(
                 fontSize = 11.sp,
+                lineHeight = 16.sp,
                 color = EeColor.OnSurfaceVariant,
+                platformStyle = PlatformTextStyle(includeFontPadding = false),
+                lineHeightStyle = LineHeightStyle(
+                    alignment = LineHeightStyle.Alignment.Center,
+                    trim = LineHeightStyle.Trim.None,
+                ),
             ),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(top = 6.dp),
+            textAlign = TextAlign.Center,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 6.dp),
         )
     }
 }

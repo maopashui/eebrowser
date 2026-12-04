@@ -57,13 +57,27 @@ class BookmarkRepository(
 
     suspend fun setShortcut(id: Long, enabled: Boolean) {
         val existing = dao.findById(id) ?: return
+        val nextOrder = when {
+            !enabled -> 0
+            existing.isShortcut -> existing.shortcutOrder
+            else -> dao.maxShortcutOrder() + 1
+        }
         dao.update(
             existing.copy(
                 isShortcut = enabled,
-                shortcutOrder = if (enabled) dao.maxShortcutOrder() + 1 else 0,
+                shortcutOrder = nextOrder,
                 updatedAt = System.currentTimeMillis(),
             ),
         )
+    }
+
+    suspend fun reorderShortcuts(orderedIds: List<Long>) {
+        orderedIds.forEachIndexed { index, id ->
+            val existing = dao.findById(id) ?: return@forEachIndexed
+            if (existing.shortcutOrder != index) {
+                dao.update(existing.copy(shortcutOrder = index))
+            }
+        }
     }
 
     suspend fun delete(id: Long) = dao.deleteById(id)

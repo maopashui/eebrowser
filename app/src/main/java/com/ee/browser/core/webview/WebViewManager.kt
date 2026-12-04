@@ -2,6 +2,7 @@ package com.ee.browser.core.webview
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.net.Uri
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.CookieManager
@@ -62,6 +63,9 @@ class WebViewManager(
     /** Invoked when HTML5 video enters or exits fullscreen. */
     var onEnterFullscreen: ((View, WebChromeClient.CustomViewCallback) -> Unit)? = null
     var onExitFullscreen: (() -> Unit)? = null
+
+    /** Invoked when a non-http(s) external scheme (e.g. tg://, intent://, mailto:) is tapped. */
+    var onExternalUri: ((Uri) -> Unit)? = null
 
     fun getState(tabId: String): TabWebState =
         states[tabId] ?: TabWebState(tabId = tabId)
@@ -150,10 +154,13 @@ class WebViewManager(
             settings.useWideViewPort = true
             settings.loadWithOverviewMode = true
             settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+            // Allow custom/async JS players to call video.play() after tapping overlay controls.
+            settings.mediaPlaybackRequiresUserGesture = false
 
             CookieManager.getInstance().setAcceptThirdPartyCookies(this, !isPrivate)
 
             uaManager.applyTo(this, useDesktopUa)
+            nightModeController.applyBaseSettings(this)
 
             webViewClient = EeWebViewClient(
                 tabId = tabId,
@@ -161,6 +168,9 @@ class WebViewManager(
                 shouldBlock = { uri -> adBlockEngine.shouldBlock(uri) },
                 onPageReady = { view, _ ->
                     nightModeController.applyPageNightIfNeeded(view)
+                },
+                onExternalUri = { uri ->
+                    onExternalUri?.invoke(uri)
                 },
             )
             webChromeClient = EeWebChromeClient(
@@ -225,13 +235,16 @@ class WebViewManager(
         val wasHome = states[tabId]?.isHome == true
         val webView = obtainWebView(tabId, isPrivate)
         cancelPendingReveal(tabId, webView)
-        if (wasHome) {
-            // Physically hide WebView before it re-attaches so Chromium never blits
-            // the stale previous-page frame while the new URL is still loading.
+        val shouldMask = wasHome || nightModeController.pageNightEnabled
+        if (shouldMask) {
+            // Physically hide WebView before it re-attaches / commits so Chromium never blits
+            // a stale previous-page frame or a white flash in night mode while loading.
             hiddenOldUrls[tabId] = webView.url.orEmpty()
-            val currentIdx = webView.copyBackForwardList().currentIndex
-            if (currentIdx >= 0) {
-                homeMarkers.getOrPut(tabId) { mutableSetOf() }.add(currentIdx)
+            if (wasHome) {
+                val currentIdx = webView.copyBackForwardList().currentIndex
+                if (currentIdx >= 0) {
+                    homeMarkers.getOrPut(tabId) { mutableSetOf() }.add(currentIdx)
+                }
             }
             activeHomeMarker.remove(tabId)
             webView.visibility = View.INVISIBLE
@@ -245,9 +258,10 @@ class WebViewManager(
                 isHome = false,
                 errorMessage = null,
                 url = target,
+                title = if (wasHome) "" else it.title,
                 isLoading = true,
                 progress = 0f,
-                awaitingFirstPaint = wasHome,
+                awaitingFirstPaint = shouldMask,
             )
         }
         webView.loadUrl(target)
@@ -420,15 +434,26 @@ class WebViewManager(
         // once the tab has explicitly navigated back to Home.
         if (states[event.tabId]?.isHome == true) return
         when (event) {
-            is WebViewEvent.PageStarted -> updateState(event.tabId) {
-                it.copy(
-                    url = event.url,
-                    isLoading = true,
-                    progress = 0f,
-                    sslState = event.sslState,
-                    errorMessage = null,
-                    isHome = false,
-                )
+            is WebViewEvent.PageStarted -> {
+                val maskForNight = nightModeController.pageNightEnabled &&
+                    states[event.tabId]?.url != event.url
+                if (maskForNight) {
+                    webViews[event.tabId]?.let { view ->
+                        cancelPendingReveal(event.tabId, view)
+                        view.visibility = View.INVISIBLE
+                    }
+                }
+                updateState(event.tabId) {
+                    it.copy(
+                        url = event.url,
+                        isLoading = true,
+                        progress = 0f,
+                        sslState = event.sslState,
+                        errorMessage = null,
+                        isHome = false,
+                        awaitingFirstPaint = it.awaitingFirstPaint || maskForNight,
+                    )
+                }
             }
             is WebViewEvent.PageCommitVisible -> {
                 val oldUrl = hiddenOldUrls[event.tabId]

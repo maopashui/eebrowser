@@ -84,10 +84,9 @@ fun BottomToolbar(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(EeSpacing.BottomToolbarHeight)
-                .padding(horizontal = EeSpacing.Lg)
+                .padding(horizontal = 20.dp)
                 .padding(top = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
         ) {
             when (mode) {
                 is BottomToolbarMode.Browse -> BrowseSlots(mode)
@@ -99,101 +98,135 @@ fun BottomToolbar(
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun BrowseSlots(mode: BottomToolbarMode.Browse) {
-    ToolbarIcon(
-        imageVector = EeIcons.ArrowBack,
-        contentDescription = "后退",
-        onClick = mode.onBack,
-        enabled = mode.canGoBack,
-    )
-    ToolbarIcon(
-        imageVector = EeIcons.ArrowForward,
-        contentDescription = "前进",
-        onClick = mode.onForward,
-        enabled = mode.canGoForward,
-    )
-    ToolbarIcon(
-        imageVector = EeIcons.Menu,
-        contentDescription = "菜单",
-        onClick = mode.onMenu,
-    )
+private fun androidx.compose.foundation.layout.RowScope.BrowseSlots(mode: BottomToolbarMode.Browse) {
+    val str = LocalEeStrings.current
+    ToolbarSlot {
+        ToolbarIcon(
+            imageVector = EeIcons.ArrowBack,
+            contentDescription = str.back,
+            onClick = mode.onBack,
+            enabled = mode.canGoBack,
+        )
+    }
+    ToolbarSlot {
+        ToolbarIcon(
+            imageVector = EeIcons.ArrowForward,
+            contentDescription = str.forward,
+            onClick = mode.onForward,
+            enabled = mode.canGoForward,
+        )
+    }
+    ToolbarSlot {
+        ToolbarIcon(
+            imageVector = EeIcons.Menu,
+            contentDescription = str.menu,
+            onClick = mode.onMenu,
+        )
+    }
     // Match other toolbar icons: 1.2dp stroke matches 1.35dp on 24vp scaled to 22dp.
-    Box(
-        modifier = Modifier
-            .size(36.dp)
-            .combinedClickable(
-                role = Role.Button,
-                onClick = mode.onTabs,
-                onLongClick = mode.onTabsLongClick,
-            ),
-        contentAlignment = Alignment.Center,
-    ) {
+    ToolbarSlot {
         Box(
             modifier = Modifier
-                .height(18.dp)
-                .defaultMinSize(minWidth = 18.dp)
-                .widthIn(max = 28.dp)
-                .border(1.2.dp, EeColor.TextMuted, EeShape.Micro)
-                .padding(horizontal = 2.dp),
+                .size(36.dp)
+                .combinedClickable(
+                    role = Role.Button,
+                    onClick = mode.onTabs,
+                    onLongClick = mode.onTabsLongClick,
+                ),
             contentAlignment = Alignment.Center,
         ) {
-            Text(
-                text = mode.tabCount.coerceAtMost(999).toString(),
-                style = EeTypography.labelSmall.copy(
-                    fontSize = 10.sp,
-                    lineHeight = 12.sp,
-                    color = EeColor.TextMuted,
+            Box(
+                modifier = Modifier
+                    .height(18.dp)
+                    .defaultMinSize(minWidth = 18.dp)
+                    .widthIn(max = 28.dp)
+                    .border(1.2.dp, EeColor.TextMuted, EeShape.Micro)
+                    .padding(horizontal = 2.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = mode.tabCount.coerceAtMost(999).toString(),
+                    style = EeTypography.labelSmall.copy(
+                        fontSize = 10.sp,
+                        lineHeight = 12.sp,
+                        color = EeColor.TextMuted,
+                    ),
+                    maxLines = 1,
+                )
+            }
+        }
+    }
+    ToolbarSlot {
+        Box(
+            modifier = Modifier
+                .size(36.dp)
+                .combinedClickable(
+                    role = Role.Button,
+                    onClick = mode.onHome,
+                    onLongClick = mode.onHomeLongClick,
                 ),
-                maxLines = 1,
+            contentAlignment = Alignment.Center,
+        ) {
+            BrowserIcon(
+                imageVector = EeIcons.Home,
+                contentDescription = str.home,
+                tint = EeColor.TextMuted,
+                size = 22.dp,
             )
         }
     }
-    Box(
-        modifier = Modifier
-            .size(36.dp)
-            .combinedClickable(
-                role = Role.Button,
-                onClick = mode.onHome,
-                onLongClick = mode.onHomeLongClick,
-            ),
-        contentAlignment = Alignment.Center,
-    ) {
-        BrowserIcon(
-            imageVector = EeIcons.Home,
-            contentDescription = "主页",
-            tint = EeColor.TextMuted,
-            size = 22.dp,
+}
+
+@Composable
+private fun androidx.compose.foundation.layout.RowScope.MenuSlots(mode: BottomToolbarMode.Menu) {
+    val str = LocalEeStrings.current
+    ToolbarSlot {
+        ToolbarIcon(
+            imageVector = EeIcons.Share,
+            contentDescription = str.share,
+            onClick = mode.onShare,
+        )
+    }
+    ToolbarSlot {
+        ToolbarIcon(
+            imageVector = if (mode.isNightMode) EeIcons.LightMode else EeIcons.DarkMode,
+            contentDescription = if (mode.isNightMode) str.dayMode else str.nightMode,
+            onClick = mode.onNightMode,
+        )
+    }
+    ToolbarSlot {
+        ToolbarIcon(
+            imageVector = EeIcons.Menu,
+            contentDescription = str.closeMenu,
+            onClick = mode.onCloseMenu,
+        )
+    }
+    ToolbarSlot {
+        FavoriteToolbarButton(
+            onFavorite = mode.onFavorite,
+            onFavoriteToHome = mode.onFavoriteToHome,
+        )
+    }
+    ToolbarSlot {
+        ToolbarIcon(
+            imageVector = EeIcons.ExitToApp,
+            contentDescription = str.exit,
+            onClick = mode.onExit,
+            tint = EeColor.Error,
         )
     }
 }
 
 @Composable
-private fun MenuSlots(mode: BottomToolbarMode.Menu) {
-    ToolbarIcon(
-        imageVector = EeIcons.Share,
-        contentDescription = "分享",
-        onClick = mode.onShare,
-    )
-    ToolbarIcon(
-        imageVector = if (mode.isNightMode) EeIcons.LightMode else EeIcons.DarkMode,
-        contentDescription = if (mode.isNightMode) "日间模式" else "夜间模式",
-        onClick = mode.onNightMode,
-    )
-    ToolbarIcon(
-        imageVector = EeIcons.Menu,
-        contentDescription = "关闭菜单",
-        onClick = mode.onCloseMenu,
-    )
-    FavoriteToolbarButton(
-        onFavorite = mode.onFavorite,
-        onFavoriteToHome = mode.onFavoriteToHome,
-    )
-    ToolbarIcon(
-        imageVector = EeIcons.ExitToApp,
-        contentDescription = "退出",
-        onClick = mode.onExit,
-        tint = EeColor.Error,
-    )
+private fun androidx.compose.foundation.layout.RowScope.ToolbarSlot(
+    content: @Composable () -> Unit,
+) {
+    Box(
+        modifier = Modifier.weight(1f),
+        contentAlignment = Alignment.Center,
+    ) {
+        content()
+    }
 }
 
 /**

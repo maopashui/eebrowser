@@ -18,13 +18,14 @@ import com.ee.browser.ui.theme.EeColor
 import com.ee.browser.ui.theme.EeShape
 import com.ee.browser.ui.theme.EeSpacing
 import com.ee.browser.ui.theme.EeTypography
+import com.ee.browser.ui.theme.LocalEeStrings
 
 @Composable
 fun BrowserDialog(
     title: String,
     message: String,
-    confirmText: String = "确定",
-    dismissText: String = "取消",
+    confirmText: String = LocalEeStrings.current.confirm,
+    dismissText: String = LocalEeStrings.current.cancel,
     confirmDestructive: Boolean = false,
     onConfirm: () -> Unit,
     onDismiss: () -> Unit,

@@ -1,5 +1,6 @@
 package com.ee.browser.feature.night
 
+import android.graphics.Color
 import android.webkit.WebView
 import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewFeature
@@ -11,12 +12,17 @@ class NightModeController {
     @Volatile
     var pageNightEnabled: Boolean = false
 
-    fun applyPageNightIfNeeded(webView: WebView) {
+    fun applyBaseSettings(webView: WebView) {
+        webView.setBackgroundColor(if (pageNightEnabled) DARK_BG else Color.WHITE)
         if (WebViewFeature.isFeatureSupported(WebViewFeature.ALGORITHMIC_DARKENING)) {
             runCatching {
                 WebSettingsCompat.setAlgorithmicDarkeningAllowed(webView.settings, pageNightEnabled)
             }
         }
+    }
+
+    fun applyPageNightIfNeeded(webView: WebView) {
+        applyBaseSettings(webView)
         if (!pageNightEnabled) {
             webView.evaluateJavascript(REMOVE_SCRIPT, null)
             return
@@ -25,6 +31,7 @@ class NightModeController {
     }
 
     companion object {
+        private const val DARK_BG = 0xFF121212.toInt()
         private const val STYLE_ID = "ee-night-style"
 
         private val INJECT_SCRIPT = """

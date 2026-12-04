@@ -1,6 +1,7 @@
 package com.ee.browser.ui.components
 
 import android.content.Context
+import android.os.SystemClock
 import android.view.MotionEvent
 import android.view.ViewConfiguration
 import android.view.ViewGroup
@@ -44,6 +45,7 @@ import kotlin.math.roundToInt
 @Composable
 fun WebViewHost(
     webView: WebView,
+    topBarVisible: Boolean = true,
     onSwipeBack: () -> Boolean = { false },
     onSwipeForward: () -> Boolean = { false },
     onScrollDirectionChanged: (scrollingDown: Boolean) -> Unit = {},
@@ -65,6 +67,7 @@ fun WebViewHost(
                 }
             },
             update = { container ->
+                container.topBarVisible = topBarVisible
                 container.onSwipeBack = onSwipeBack
                 container.onSwipeForward = onSwipeForward
                 container.onScrollDirectionChanged = onScrollDirectionChanged
@@ -121,12 +124,15 @@ fun WebViewHost(
 }
 
 /**
- * Detects horizontal swipe gestures on WebView to trigger back (swipe right)
- * and forward (swipe left) navigation, reports vertical scroll direction
- * for auto-hiding the top address bar, and supports pull-to-refresh when
- * the page is already at the top (scrollY == 0).
+ * - Edge-only horizontal swipe (within 32dp of left/right edge) triggers back/forward,
+ *   leaving center horizontal gestures to web page carousels/sliders/tables.
+ * - Uses screen-space rawY + cooldown to report vertical scroll direction for the top bar,
+ *   preventing feedback jitter when the top bar animates in/out.
+ * - Pull-to-refresh only activates when the top bar is already visible, WebView is at top,
+ *   and no inner scrollable DOM element under the touch point is scrolled down.
  */
 private class SwipeNavigationLayout(context: Context) : FrameLayout(context) {
+    var topBarVisible: Boolean = true
     var onSwipeBack: () -> Boolean = { false }
     var onSwipeForward: () -> Boolean = { false }
     var onScrollDirectionChanged: (scrollingDown: Boolean) -> Unit = {}
@@ -135,18 +141,26 @@ private class SwipeNavigationLayout(context: Context) : FrameLayout(context) {
 
     private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
     private val density = resources.displayMetrics.density
+    private val edgeZonePx = 32 * density
     private val triggerDistance = 64 * density
-    private val verticalThreshold = 24 * density
-    private val pullTriggerDistance = 72 * density
-    private val pullMaxDistance = 112 * density
+    private val verticalThreshold = 40 * density
+    private val pullStartSlop = touchSlop * 2.5f
+    private val pullTriggerDistance = 80 * density
+    private val pullMaxDistance = 120 * density
 
     private var downX = 0f
-    private var downY = 0f
-    private var lastScrollAnchorY = 0f
-    private var trackingHorizontal = false
+    private var downRawX = 0f
+    private var downRawY = 0f
+    private var lastScrollAnchorRawY = 0f
+    private var lastTopBarToggleAt = 0L
+    private var lastReportedScrollingDown: Boolean? = null
+
+    private var edgeBackEligible = false
+    private var edgeForwardEligible = false
     private var triggered = false
 
-    private var startedAtTop = false
+    private var pullAllowedForGesture = false
+    private var innerScrolledDown = false
     private var pulling = false
     private var pullOffset = 0f
 
@@ -160,27 +174,63 @@ private class SwipeNavigationLayout(context: Context) : FrameLayout(context) {
         }
     }
 
+    private fun probeInnerScrollAt(webView: WebView, viewX: Float, viewY: Float) {
+        val cssX = (viewX / density).roundToInt()
+        val cssY = (viewY / density).roundToInt()
+        val js = """
+            (function(){
+              if ((window.scrollY || document.documentElement.scrollTop || document.body.scrollTop || 0) > 2) return '1';
+              var el = document.elementFromPoint($cssX, $cssY);
+              while (el && el !== document.body && el !== document.documentElement) {
+                if (el.scrollTop > 2) return '1';
+                el = el.parentElement;
+              }
+              return '0';
+            })();
+        """.trimIndent()
+        webView.evaluateJavascript(js) { res ->
+            if (res == "\"1\"" || res == "1") {
+                innerScrolledDown = true
+                if (pulling) {
+                    resetPull()
+                }
+            }
+        }
+    }
+
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
         when (ev.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 downX = ev.x
-                downY = ev.y
-                lastScrollAnchorY = ev.y
-                trackingHorizontal = true
+                downRawX = ev.rawX
+                downRawY = ev.rawY
+                lastScrollAnchorRawY = ev.rawY
                 triggered = false
-                startedAtTop = (currentWebView()?.scrollY ?: 0) == 0
+                edgeBackEligible = downX <= edgeZonePx
+                edgeForwardEligible = width > 0 && downX >= width - edgeZonePx
+
+                val wv = currentWebView()
+                val atTop = wv != null && wv.scrollY == 0 && !wv.canScrollVertically(-1)
+                innerScrolledDown = false
+                // Only allow pull-to-refresh if top bar is already visible and page is at top.
+                pullAllowedForGesture = topBarVisible && atTop
+                if (pullAllowedForGesture && wv != null) {
+                    probeInnerScrollAt(wv, ev.x, ev.y)
+                }
                 resetPull()
             }
             MotionEvent.ACTION_MOVE -> {
-                val dx = ev.x - downX
-                val dy = ev.y - downY
+                val dx = ev.rawX - downRawX
+                val dy = ev.rawY - downRawY
 
-                // Pull-to-refresh: only when gesture started at scrollY == 0 and finger pulls down.
-                if (startedAtTop && !triggered) {
-                    val atTopNow = (currentWebView()?.scrollY ?: 0) == 0
-                    if (!pulling && atTopNow && dy > touchSlop && dy > abs(dx) * 1.3f) {
+                // Pull-to-refresh: strict top check + inner DOM scroll check + vertical intent.
+                if (pullAllowedForGesture && !innerScrolledDown && !triggered) {
+                    val wv = currentWebView()
+                    val atTopNow = wv != null && wv.scrollY == 0 && !wv.canScrollVertically(-1)
+                    if (!pulling && atTopNow && dy > pullStartSlop && dy > abs(dx) * 2.0f) {
                         pulling = true
-                        trackingHorizontal = false
+                        edgeBackEligible = false
+                        edgeForwardEligible = false
                         val cancel = MotionEvent.obtain(ev).apply {
                             action = MotionEvent.ACTION_CANCEL
                         }
@@ -188,7 +238,7 @@ private class SwipeNavigationLayout(context: Context) : FrameLayout(context) {
                         cancel.recycle()
                     }
                     if (pulling) {
-                        val rawPull = (dy - touchSlop) * 0.48f
+                        val rawPull = (dy - pullStartSlop) * 0.45f
                         if (rawPull <= 0f) {
                             pullOffset = 0f
                             onPullStateChanged(0f, false)
@@ -200,23 +250,39 @@ private class SwipeNavigationLayout(context: Context) : FrameLayout(context) {
                     }
                 }
 
-                // Vertical scroll direction for top bar auto-hide:
-                // Finger moving up (ev.y < lastScrollAnchorY) => page scrolls down => hide top bar.
-                // Finger moving down (ev.y > lastScrollAnchorY) => page scrolls up => show top bar.
-                val vDelta = ev.y - lastScrollAnchorY
-                if (abs(vDelta) >= verticalThreshold && abs(dy) > abs(dx)) {
-                    onScrollDirectionChanged(vDelta < 0)
-                    lastScrollAnchorY = ev.y
+                // Vertical scroll direction using screen-space rawY so top bar animation
+                // shifting the WebView container never causes feedback oscillation.
+                val vDelta = ev.rawY - lastScrollAnchorRawY
+                if (abs(vDelta) >= verticalThreshold && abs(dy) > abs(dx) * 1.4f) {
+                    val scrollingDown = vDelta < 0
+                    val now = SystemClock.uptimeMillis()
+                    val wv = currentWebView()
+                    val nearTop = (wv?.scrollY ?: 0) < (16 * density)
+                    // Keep top bar visible while near the very top; apply cooldown against jitter.
+                    val effectiveDown = if (scrollingDown && nearTop) false else scrollingDown
+                    if (effectiveDown != lastReportedScrollingDown && now - lastTopBarToggleAt >= 260L) {
+                        lastReportedScrollingDown = effectiveDown
+                        lastTopBarToggleAt = now
+                        onScrollDirectionChanged(effectiveDown)
+                    }
+                    lastScrollAnchorRawY = ev.rawY
                 }
 
-                if (trackingHorizontal && !triggered) {
+                // Edge-only horizontal swipe for back/forward.
+                if ((edgeBackEligible || edgeForwardEligible) && !triggered) {
                     if (abs(dy) > touchSlop * 2 && abs(dy) > abs(dx)) {
-                        trackingHorizontal = false
+                        edgeBackEligible = false
+                        edgeForwardEligible = false
                     } else if (abs(dx) >= triggerDistance && abs(dx) > abs(dy) * 1.8f) {
-                        val handled = if (dx > 0) onSwipeBack() else onSwipeForward()
+                        val handled = when {
+                            dx > 0 && edgeBackEligible -> onSwipeBack()
+                            dx < 0 && edgeForwardEligible -> onSwipeForward()
+                            else -> false
+                        }
                         if (handled) {
                             triggered = true
-                            trackingHorizontal = false
+                            edgeBackEligible = false
+                            edgeForwardEligible = false
                             val cancel = MotionEvent.obtain(ev).apply {
                                 action = MotionEvent.ACTION_CANCEL
                             }
@@ -228,7 +294,9 @@ private class SwipeNavigationLayout(context: Context) : FrameLayout(context) {
                 }
             }
             MotionEvent.ACTION_UP -> {
-                trackingHorizontal = false
+                edgeBackEligible = false
+                edgeForwardEligible = false
+                pullAllowedForGesture = false
                 if (pulling) {
                     val shouldRefresh = pullOffset >= pullTriggerDistance
                     resetPull()
@@ -243,7 +311,9 @@ private class SwipeNavigationLayout(context: Context) : FrameLayout(context) {
                 }
             }
             MotionEvent.ACTION_CANCEL -> {
-                trackingHorizontal = false
+                edgeBackEligible = false
+                edgeForwardEligible = false
+                pullAllowedForGesture = false
                 resetPull()
                 if (triggered) {
                     triggered = false

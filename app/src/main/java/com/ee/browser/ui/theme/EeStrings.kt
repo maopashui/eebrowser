@@ -123,6 +123,14 @@ data class EeStrings(
     val adRulesCount: (Int) -> String,
     val aboutTitle: String,
     val versionLabel: String,
+    val pageLoadFailedTitle: String,
+    val retry: String,
+    val backToHome: String,
+    val noAppForLink: String,
+    val openExternalAppTitle: String,
+    val openExternalAppMessage: (String) -> String,
+    val rememberChoice: String,
+    val allowOpen: String,
 )
 
 val ZhStrings = EeStrings(
@@ -226,6 +234,14 @@ val ZhStrings = EeStrings(
     adRulesCount = { "当前约 ${it} 条" },
     aboutTitle = "关于",
     versionLabel = "版本",
+    pageLoadFailedTitle = "无法打开页面",
+    retry = "重试",
+    backToHome = "返回主页",
+    noAppForLink = "未安装可打开此链接的应用",
+    openExternalAppTitle = "打开外部应用",
+    openExternalAppMessage = { "当前网页请求打开外部应用（$it），是否允许？" },
+    rememberChoice = "记住此选择",
+    allowOpen = "允许",
 )
 
 val EnStrings = EeStrings(
@@ -329,6 +345,14 @@ val EnStrings = EeStrings(
     adRulesCount = { "$it rules loaded" },
     aboutTitle = "About",
     versionLabel = "Version",
+    pageLoadFailedTitle = "Can't open this page",
+    retry = "Retry",
+    backToHome = "Go Home",
+    noAppForLink = "No app installed to open this link",
+    openExternalAppTitle = "Open External App",
+    openExternalAppMessage = { "This page wants to open an external app ($it). Allow?" },
+    rememberChoice = "Remember this choice",
+    allowOpen = "Allow",
 )
 
 val LocalEeStrings = staticCompositionLocalOf { ZhStrings }

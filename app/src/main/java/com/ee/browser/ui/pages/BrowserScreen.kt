@@ -6,6 +6,7 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ActivityInfo
+import android.net.Uri
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.WebChromeClient
@@ -72,6 +73,7 @@ import com.ee.browser.ui.components.PendingDownload
 import com.ee.browser.ui.components.BrowserMenuAction
 import com.ee.browser.ui.components.BrowserMenuDrawer
 import com.ee.browser.ui.components.ErrorPage
+import com.ee.browser.ui.components.ExternalAppSheet
 import com.ee.browser.ui.components.SslDisplayState
 import com.ee.browser.ui.components.TabListItem
 import com.ee.browser.ui.components.TabSwitcherDrawer
@@ -224,6 +226,74 @@ private fun BrowserScreenContent(
         }
     }
 
+    var pendingExternalUri by remember { mutableStateOf<Uri?>(null) }
+    val externalAppPrefs = remember(context) {
+        context.getSharedPreferences("ee_external_app_prefs", Context.MODE_PRIVATE)
+    }
+
+    fun externalAppKey(uri: Uri): String {
+        val scheme = uri.scheme?.lowercase().orEmpty()
+        if (scheme == "intent") {
+            val pkg = runCatching {
+                Intent.parseUri(uri.toString(), Intent.URI_INTENT_SCHEME).`package`
+            }.getOrNull()
+            if (!pkg.isNullOrBlank()) return "pkg:$pkg"
+        }
+        return "scheme:$scheme"
+    }
+
+    fun externalAppLabel(uri: Uri): String {
+        val scheme = uri.scheme?.lowercase().orEmpty()
+        if (scheme == "intent") {
+            val pkg = runCatching {
+                Intent.parseUri(uri.toString(), Intent.URI_INTENT_SCHEME).`package`
+            }.getOrNull()
+            if (!pkg.isNullOrBlank()) return pkg
+        }
+        return scheme.ifBlank { uri.toString().take(32) }
+    }
+
+    fun launchExternalUri(uri: Uri) {
+        val raw = uri.toString()
+        val scheme = uri.scheme?.lowercase().orEmpty()
+        val hostActivity = context as? Activity
+        val opened = runCatching {
+            val intent = if (scheme == "intent") {
+                Intent.parseUri(raw, Intent.URI_INTENT_SCHEME).apply {
+                    addCategory(Intent.CATEGORY_BROWSABLE)
+                    component = null
+                    selector = null
+                }
+            } else {
+                Intent(Intent.ACTION_VIEW, uri).apply {
+                    addCategory(Intent.CATEGORY_BROWSABLE)
+                }
+            }
+            if (hostActivity != null) {
+                hostActivity.startActivity(intent)
+            } else {
+                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                context.startActivity(intent)
+            }
+            true
+        }.getOrDefault(false)
+        if (!opened) {
+            val fallback = if (scheme == "intent") {
+                runCatching {
+                    Intent.parseUri(raw, Intent.URI_INTENT_SCHEME)
+                        .getStringExtra("browser_fallback_url")
+                }.getOrNull()
+            } else {
+                null
+            }
+            if (!fallback.isNullOrBlank()) {
+                webViewManager.loadUrl(fallback, settings.searchEngine.queryTemplate)
+            } else {
+                Toast.makeText(context, EeStr.value.noAppForLink, Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
     LaunchedEffect(Unit) {
         webViewManager.onEnterFullscreen = { view, callback ->
             fullscreenCallback?.onCustomViewHidden()
@@ -233,6 +303,13 @@ private fun BrowserScreenContent(
         webViewManager.onExitFullscreen = {
             fullscreenView = null
             fullscreenCallback = null
+        }
+        webViewManager.onExternalUri = { uri ->
+            when (externalAppPrefs.getString(externalAppKey(uri), null)) {
+                "allow" -> launchExternalUri(uri)
+                "deny" -> Unit
+                else -> pendingExternalUri = uri
+            }
         }
         webViewManager.onDownloadRequested = { url, ua, disposition, mime, length ->
             pendingDownload = PendingDownload(
@@ -482,17 +559,34 @@ private fun BrowserScreenContent(
     }
 
     fun shareCurrent() {
-        val url = currentState.url
+        val url = currentState.url.trim()
         if (url.isBlank()) {
-            Toast.makeText(context, "当前页无法分享", Toast.LENGTH_SHORT).show()
+            Toast.makeText(context, EeStr.value.cannotShare, Toast.LENGTH_SHORT).show()
             return
         }
+        val title = currentState.title.trim()
+        val shareText = if (title.isNotBlank() && title != url) "$title\n$url" else url
         val send = Intent(Intent.ACTION_SEND).apply {
             type = "text/plain"
-            putExtra(Intent.EXTRA_TEXT, url)
-            putExtra(Intent.EXTRA_SUBJECT, currentState.title)
+            addCategory(Intent.CATEGORY_DEFAULT)
+            putExtra(Intent.EXTRA_TEXT, shareText)
+            if (title.isNotBlank()) {
+                putExtra(Intent.EXTRA_SUBJECT, title)
+            }
+            clipData = ClipData.newPlainText(title.ifBlank { url }, shareText)
         }
-        context.startActivity(Intent.createChooser(send, "分享"))
+        val chooser = Intent.createChooser(send, EeStr.value.share).apply {
+            if (title.isNotBlank()) {
+                putExtra(Intent.EXTRA_TITLE, title)
+            }
+        }
+        val hostActivity = context as? Activity
+        if (hostActivity != null) {
+            hostActivity.startActivity(chooser)
+        } else {
+            chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            context.startActivity(chooser)
+        }
     }
 
     var lastBackPressAt by remember { mutableStateOf(0L) }
@@ -505,6 +599,7 @@ private fun BrowserScreenContent(
     BackHandler {
         when {
             fullscreenView != null -> exitFullscreen()
+            pendingExternalUri != null -> pendingExternalUri = null
             pendingDownload != null -> pendingDownload = null
             showSearchPicker -> showSearchPicker = false
             showExitConfirm -> showExitConfirm = false
@@ -724,6 +819,8 @@ private fun BrowserScreenContent(
                         currentState.errorMessage != null -> {
                             ErrorPage(
                                 message = currentState.errorMessage.orEmpty(),
+                                url = currentState.url,
+                                onGoHome = { webViewManager.goHome() },
                                 onRetry = {
                                     val url = currentState.url
                                     if (url.isNotBlank()) {
@@ -743,14 +840,14 @@ private fun BrowserScreenContent(
                                     val id = item.id.toLongOrNull() ?: return@HomePage
                                     scope.launch {
                                         bookmarkRepository.update(id, title, url)
-                                        if (url.isNotBlank()) {
-                                            bookmarkRepository.setShortcut(id, true)
-                                        }
                                     }
                                 },
                                 onShortcutDelete = { item ->
                                     val id = item.id.toLongOrNull() ?: return@HomePage
                                     scope.launch { bookmarkRepository.setShortcut(id, false) }
+                                },
+                                onShortcutReorder = { orderedIds ->
+                                    scope.launch { bookmarkRepository.reorderShortcuts(orderedIds) }
                                 },
                             )
                         }
@@ -763,6 +860,7 @@ private fun BrowserScreenContent(
                             Box(modifier = Modifier.fillMaxSize()) {
                                 WebViewHost(
                                     webView = webView,
+                                    topBarVisible = topBarVisible,
                                     onSwipeBack = {
                                         if (webViewManager.goBack()) {
                                             true
@@ -984,6 +1082,31 @@ private fun BrowserScreenContent(
             onDismiss = { showExitConfirm = false },
         )
     }
+
+    val targetExternalUri = pendingExternalUri
+    ExternalAppSheet(
+        visible = targetExternalUri != null,
+        appLabel = targetExternalUri?.let { externalAppLabel(it) }.orEmpty(),
+        urlPreview = targetExternalUri?.toString().orEmpty(),
+        onAllow = { rememberChoice ->
+            val uri = pendingExternalUri
+            pendingExternalUri = null
+            if (uri != null) {
+                if (rememberChoice) {
+                    externalAppPrefs.edit().putString(externalAppKey(uri), "allow").apply()
+                }
+                launchExternalUri(uri)
+            }
+        },
+        onDeny = { rememberChoice ->
+            val uri = pendingExternalUri
+            pendingExternalUri = null
+            if (uri != null && rememberChoice) {
+                externalAppPrefs.edit().putString(externalAppKey(uri), "deny").apply()
+            }
+        },
+        onDismiss = { pendingExternalUri = null },
+    )
 
     fullscreenView?.let { customView ->
         AndroidView(

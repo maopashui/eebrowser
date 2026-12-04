@@ -29,6 +29,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.ee.browser.ui.theme.EeColor
 import com.ee.browser.ui.theme.EeIcons
 import com.ee.browser.ui.theme.EeShape
@@ -151,7 +152,12 @@ fun AddressBar(
                 Text(
                     text = display,
                     style = EeTypography.bodyMedium.copy(
-                        color = if (isHomePage || display.isBlank()) EeColor.TextMuted else EeColor.TextPrimary,
+                        fontSize = 15.sp,
+                        color = if (isHomePage || display.isBlank()) {
+                            EeColor.TextMuted
+                        } else {
+                            EeColor.OnSurfaceVariant
+                        },
                     ),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -164,14 +170,14 @@ fun AddressBar(
                     if (isLoading) {
                         BrowserIconButton(
                             imageVector = EeIcons.Close,
-                            contentDescription = "停止加载",
+                            contentDescription = str.stopLoading,
                             onClick = onStopLoading,
                             tint = EeColor.TextMuted,
                         )
                     } else {
                         BrowserIconButton(
                             imageVector = EeIcons.Refresh,
-                            contentDescription = "刷新",
+                            contentDescription = str.reload,
                             onClick = onReload,
                             tint = EeColor.TextMuted,
                         )
