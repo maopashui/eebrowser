@@ -9,5 +9,6 @@ interface BrowserController {
     fun goForward(): Boolean
     fun reload()
     fun stopLoading()
-    fun goHome()
+    /** @param allowReturnToPage when true (Home button), Back can restore the covered page. */
+    fun goHome(allowReturnToPage: Boolean = true)
 }

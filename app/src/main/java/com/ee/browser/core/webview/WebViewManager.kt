@@ -44,6 +44,11 @@ class WebViewManager(
      * history index [marker] and [marker + 1], this holds [marker].
      */
     private val activeHomeMarker = mutableMapOf<String, Int>()
+    /**
+     * Home opened via the Home button while a page is still loaded in the WebView.
+     * Back dismisses Home and reveals that same page (no WebView.goBack()).
+     */
+    private val homeOverlayReturn = mutableMapOf<String, Boolean>()
 
     @Volatile
     var activeTabId: String? = null
@@ -205,6 +210,7 @@ class WebViewManager(
         hiddenOldUrls.remove(tabId)
         homeMarkers.remove(tabId)
         activeHomeMarker.remove(tabId)
+        homeOverlayReturn.remove(tabId)
         val wasPrivate = states[tabId]?.isPrivate == true
         states.remove(tabId)
         useDesktopUaByTab.remove(tabId)
@@ -247,10 +253,12 @@ class WebViewManager(
                 }
             }
             activeHomeMarker.remove(tabId)
+            homeOverlayReturn.remove(tabId)
             webView.visibility = View.INVISIBLE
         } else {
             hiddenOldUrls.remove(tabId)
             activeHomeMarker.remove(tabId)
+            homeOverlayReturn.remove(tabId)
             webView.visibility = View.VISIBLE
         }
         updateState(tabId) {
@@ -277,8 +285,26 @@ class WebViewManager(
         val state = states[tabId] ?: return false
 
         if (!forward) {
-            // Currently on an intermediate Home screen: step back into the previous WebView page.
+            // Currently on Home: either dismiss Home-button overlay, or step past a marker.
             if (state.isHome) {
+                if (homeOverlayReturn.remove(tabId) == true) {
+                    // Home button overlay: WebView is still on the previous page.
+                    revealWebViewNow(tabId)
+                    val currentUrl = webView.url.orEmpty()
+                    val currentTitle = webView.title.orEmpty().ifBlank { currentUrl }
+                    updateState(tabId) {
+                        it.copy(
+                            isHome = false,
+                            url = currentUrl,
+                            title = currentTitle,
+                            canGoBack = webView.canGoBack(),
+                            canGoForward = webView.canGoForward(),
+                            errorMessage = null,
+                            awaitingFirstPaint = false,
+                        )
+                    }
+                    return true
+                }
                 val marker = activeHomeMarker.remove(tabId) ?: return false
                 revealWebViewNow(tabId)
                 if (webView.canGoBack()) {
@@ -305,7 +331,8 @@ class WebViewManager(
                 val prevIdx = webView.copyBackForwardList().currentIndex - 1
                 if (homeMarkers[tabId]?.contains(prevIdx) == true) {
                     activeHomeMarker[tabId] = prevIdx
-                    goHomeInternal(tabId, keepMarker = true)
+                    homeOverlayReturn.remove(tabId)
+                    goHomeInternal(tabId, canGoBack = true, canGoForward = true)
                     return true
                 }
                 revealWebViewNow(tabId)
@@ -323,7 +350,9 @@ class WebViewManager(
         }
 
         // Forward from an intermediate Home screen returns to the page after the marker.
-        if (state.isHome && activeHomeMarker.remove(tabId) != null) {
+        if (state.isHome) {
+            if (homeOverlayReturn[tabId] == true) return false
+            if (activeHomeMarker.remove(tabId) == null) return false
             revealWebViewNow(tabId)
             val currentUrl = webView.url.orEmpty()
             val currentTitle = webView.title.orEmpty().ifBlank { currentUrl }
@@ -369,12 +398,22 @@ class WebViewManager(
         updateState(tabId) { it.copy(isLoading = false, awaitingFirstPaint = false) }
     }
 
-    override fun goHome() {
+    override fun goHome(allowReturnToPage: Boolean) {
         val tabId = activeTabId ?: return
-        goHomeInternal(tabId, keepMarker = false)
+        val state = states[tabId] ?: return
+        if (state.isHome) return
+
+        val webView = webViews[tabId]
+        val url = webView?.url.orEmpty()
+        val hasPage = url.isNotBlank() && url != "about:blank"
+        // Home button: Back can restore this page. Back-to-home fallback: terminal Home (exit next).
+        val canReturn = allowReturnToPage && hasPage
+        homeOverlayReturn[tabId] = canReturn
+        activeHomeMarker.remove(tabId)
+        goHomeInternal(tabId, canGoBack = canReturn, canGoForward = false)
     }
 
-    private fun goHomeInternal(tabId: String, keepMarker: Boolean) {
+    private fun goHomeInternal(tabId: String, canGoBack: Boolean, canGoForward: Boolean) {
         webViews[tabId]?.let { view ->
             cancelPendingReveal(tabId, view)
             view.stopLoading()
@@ -382,9 +421,6 @@ class WebViewManager(
             view.visibility = View.INVISIBLE
         }
         hiddenOldUrls.remove(tabId)
-        if (!keepMarker) {
-            activeHomeMarker.remove(tabId)
-        }
         updateState(tabId) {
             it.copy(
                 isHome = true,
@@ -395,8 +431,8 @@ class WebViewManager(
                 errorMessage = null,
                 sslState = SslState.None,
                 awaitingFirstPaint = false,
-                canGoBack = keepMarker,
-                canGoForward = keepMarker || webViews[tabId]?.canGoForward() == true,
+                canGoBack = canGoBack,
+                canGoForward = canGoForward,
             )
         }
     }

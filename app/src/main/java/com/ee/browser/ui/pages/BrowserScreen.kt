@@ -18,9 +18,6 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.viewinterop.AndroidView
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -28,6 +25,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.HorizontalDivider
@@ -36,13 +34,19 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.IntOffset
+import kotlin.math.roundToInt
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -590,10 +594,14 @@ private fun BrowserScreenContent(
     }
 
     var lastBackPressAt by remember { mutableStateOf(0L) }
-    var topBarVisible by remember { mutableStateOf(true) }
+    var topBarCollapsePx by remember { mutableFloatStateOf(0f) }
+    val density = LocalDensity.current
+    val topBarHeightPx = remember(density) {
+        with(density) { (EeSpacing.OmniboxHeight + EeSpacing.ThinBorder).toPx() }
+    }
 
     LaunchedEffect(selectedTabId, currentState.isHome) {
-        topBarVisible = true
+        topBarCollapsePx = 0f
     }
 
     BackHandler {
@@ -608,7 +616,7 @@ private fun BrowserScreenContent(
             isEditing -> isEditing = false
             overlay != OverlayPanel.None -> overlay = OverlayPanel.None
             webViewManager.goBack() -> Unit
-            !currentState.isHome -> webViewManager.goHome()
+            !currentState.isHome -> webViewManager.goHome(allowReturnToPage = false)
             else -> {
                 val now = System.currentTimeMillis()
                 if (now - lastBackPressAt <= 2000L) {
@@ -626,64 +634,53 @@ private fun BrowserScreenContent(
             .fillMaxSize()
             .background(EeColor.Background),
     ) {
-        if (overlay == OverlayPanel.None) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(EeColor.SurfaceContainerLowest)
-                    .windowInsetsPadding(WindowInsets.statusBars),
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(
+                    if (overlay == OverlayPanel.None) {
+                        EeColor.SurfaceContainerLowest
+                    } else {
+                        EeColor.Background
+                    },
+                )
+                .windowInsetsPadding(WindowInsets.statusBars),
+        )
+
+        // Home keeps a normal in-flow address bar (no collapse).
+        if (overlay == OverlayPanel.None && currentState.isHome) {
+            AddressBar(
+                title = "",
+                url = currentState.url,
+                isEditing = isEditing,
+                editText = editText,
+                sslState = SslDisplayState.None,
+                isLoading = false,
+                loadingProgress = 0f,
+                isHomePage = true,
+                onStartEdit = {
+                    isEditing = true
+                    editText = ""
+                },
+                onEditTextChange = { editText = it },
+                onSubmit = { navigate(it) },
+                onCancelEdit = { isEditing = false },
+                onReload = { webViewManager.reload() },
+                onStopLoading = { webViewManager.stopLoading() },
+                onSearchEngineClick = { showSearchPicker = true },
             )
-            AnimatedVisibility(
-                visible = topBarVisible || isEditing || currentState.isHome,
-                enter = expandVertically(),
-                exit = shrinkVertically(),
-            ) {
-                Column {
-                    AddressBar(
-                        title = when {
-                            currentState.isHome -> ""
-                            else -> currentState.title.ifBlank { currentState.url }
-                        },
-                        url = currentState.url,
-                        isEditing = isEditing,
-                        editText = editText,
-                        sslState = when (currentState.sslState) {
-                            SslState.Secure -> SslDisplayState.Secure
-                            SslState.Insecure -> SslDisplayState.Insecure
-                            SslState.None -> SslDisplayState.None
-                        },
-                        isLoading = currentState.isLoading,
-                        loadingProgress = currentState.progress,
-                        isHomePage = currentState.isHome,
-                        onStartEdit = {
-                            isEditing = true
-                            editText = if (currentState.isHome) "" else currentState.url
-                        },
-                        onEditTextChange = { editText = it },
-                        onSubmit = { navigate(it) },
-                        onCancelEdit = { isEditing = false },
-                        onReload = { webViewManager.reload() },
-                        onStopLoading = { webViewManager.stopLoading() },
-                        onSearchEngineClick = { showSearchPicker = true },
-                    )
-                    HorizontalDivider(thickness = EeSpacing.ThinBorder, color = EeColor.Hairline)
-                }
-            }
-        } else {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(EeColor.Background)
-                    .windowInsetsPadding(WindowInsets.statusBars),
-            )
+            HorizontalDivider(thickness = EeSpacing.ThinBorder, color = EeColor.Hairline)
         }
 
         Box(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
+                .clipToBounds()
                 .background(EeColor.SurfaceContainerLowest),
         ) {
+            val forceExpanded = isEditing || currentState.isHome
+            val collapsePx = if (forceExpanded) 0f else topBarCollapsePx.coerceIn(0f, topBarHeightPx)
             when (overlay) {
                 OverlayPanel.Library -> {
                     BookmarksHistoryPanel(
@@ -860,21 +857,20 @@ private fun BrowserScreenContent(
                             Box(modifier = Modifier.fillMaxSize()) {
                                 WebViewHost(
                                     webView = webView,
-                                    topBarVisible = topBarVisible,
+                                    barHeightPx = topBarHeightPx,
+                                    topBarCollapsePx = collapsePx,
+                                    onTopBarCollapsePx = { topBarCollapsePx = it },
                                     onSwipeBack = {
                                         if (webViewManager.goBack()) {
                                             true
                                         } else if (!currentState.isHome) {
-                                            webViewManager.goHome()
+                                            webViewManager.goHome(allowReturnToPage = false)
                                             true
                                         } else {
                                             false
                                         }
                                     },
                                     onSwipeForward = { webViewManager.goForward() },
-                                    onScrollDirectionChanged = { scrollingDown ->
-                                        topBarVisible = !scrollingDown
-                                    },
                                     onPullRefresh = { webViewManager.reload() },
                                     modifier = Modifier.fillMaxSize(),
                                 )
@@ -886,6 +882,47 @@ private fun BrowserScreenContent(
                                     )
                                 }
                             }
+                        }
+                    }
+
+                    // Browse address bar overlays content; WebView translates by the same
+                    // amount so layout size never changes (no scrollY feedback jitter).
+                    if (overlay == OverlayPanel.None && !currentState.isHome) {
+                        Column(
+                            modifier = Modifier
+                                .align(Alignment.TopCenter)
+                                .fillMaxWidth()
+                                .offset { IntOffset(0, -collapsePx.roundToInt()) }
+                                .background(EeColor.SurfaceContainerLowest),
+                        ) {
+                            AddressBar(
+                                title = currentState.title.ifBlank { currentState.url },
+                                url = currentState.url,
+                                isEditing = isEditing,
+                                editText = editText,
+                                sslState = when (currentState.sslState) {
+                                    SslState.Secure -> SslDisplayState.Secure
+                                    SslState.Insecure -> SslDisplayState.Insecure
+                                    SslState.None -> SslDisplayState.None
+                                },
+                                isLoading = currentState.isLoading,
+                                loadingProgress = currentState.progress,
+                                isHomePage = false,
+                                onStartEdit = {
+                                    isEditing = true
+                                    editText = currentState.url
+                                },
+                                onEditTextChange = { editText = it },
+                                onSubmit = { navigate(it) },
+                                onCancelEdit = { isEditing = false },
+                                onReload = { webViewManager.reload() },
+                                onStopLoading = { webViewManager.stopLoading() },
+                                onSearchEngineClick = { showSearchPicker = true },
+                            )
+                            HorizontalDivider(
+                                thickness = EeSpacing.ThinBorder,
+                                color = EeColor.Hairline,
+                            )
                         }
                     }
 
@@ -949,6 +986,31 @@ private fun BrowserScreenContent(
                             }
                         },
                     )
+
+                    val targetExternalUri = pendingExternalUri
+                    ExternalAppSheet(
+                        visible = targetExternalUri != null,
+                        appLabel = targetExternalUri?.let { externalAppLabel(it) }.orEmpty(),
+                        urlPreview = targetExternalUri?.toString().orEmpty(),
+                        onAllow = { rememberChoice ->
+                            val uri = pendingExternalUri
+                            pendingExternalUri = null
+                            if (uri != null) {
+                                if (rememberChoice) {
+                                    externalAppPrefs.edit().putString(externalAppKey(uri), "allow").apply()
+                                }
+                                launchExternalUri(uri)
+                            }
+                        },
+                        onDeny = { rememberChoice ->
+                            val uri = pendingExternalUri
+                            pendingExternalUri = null
+                            if (uri != null && rememberChoice) {
+                                externalAppPrefs.edit().putString(externalAppKey(uri), "deny").apply()
+                            }
+                        },
+                        onDismiss = { pendingExternalUri = null },
+                    )
                 }
             }
         }
@@ -990,14 +1052,14 @@ private fun BrowserScreenContent(
                         tabCount = tabs.size.coerceAtLeast(1),
                         onBack = {
                             if (!webViewManager.goBack() && !currentState.isHome) {
-                                webViewManager.goHome()
+                                webViewManager.goHome(allowReturnToPage = false)
                             }
                         },
                         onForward = { webViewManager.goForward() },
                         onHome = {
                             showTabs = false
                             webViewManager.setActiveTab(selectedTabId)
-                            webViewManager.goHome()
+                            webViewManager.goHome(allowReturnToPage = true)
                             isEditing = false
                         },
                         onHomeLongClick = {
@@ -1082,31 +1144,6 @@ private fun BrowserScreenContent(
             onDismiss = { showExitConfirm = false },
         )
     }
-
-    val targetExternalUri = pendingExternalUri
-    ExternalAppSheet(
-        visible = targetExternalUri != null,
-        appLabel = targetExternalUri?.let { externalAppLabel(it) }.orEmpty(),
-        urlPreview = targetExternalUri?.toString().orEmpty(),
-        onAllow = { rememberChoice ->
-            val uri = pendingExternalUri
-            pendingExternalUri = null
-            if (uri != null) {
-                if (rememberChoice) {
-                    externalAppPrefs.edit().putString(externalAppKey(uri), "allow").apply()
-                }
-                launchExternalUri(uri)
-            }
-        },
-        onDeny = { rememberChoice ->
-            val uri = pendingExternalUri
-            pendingExternalUri = null
-            if (uri != null && rememberChoice) {
-                externalAppPrefs.edit().putString(externalAppKey(uri), "deny").apply()
-            }
-        },
-        onDismiss = { pendingExternalUri = null },
-    )
 
     fullscreenView?.let { customView ->
         AndroidView(

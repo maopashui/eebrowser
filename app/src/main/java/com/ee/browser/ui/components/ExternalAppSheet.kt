@@ -91,8 +91,8 @@ fun ExternalAppSheet(
                             interactionSource = remember { MutableInteractionSource() },
                             onClick = {},
                         )
-                        .windowInsetsPadding(WindowInsets.navigationBars)
-                        .padding(horizontal = 20.dp, vertical = EeSpacing.Md),
+                        .padding(horizontal = 20.dp)
+                        .padding(top = EeSpacing.Sm, bottom = EeSpacing.Lg),
                 ) {
                     Box(
                         modifier = Modifier
