@@ -1,5 +1,6 @@
 package com.ee.browser.core.webview
 
+import android.graphics.Bitmap
 import android.net.Uri
 import android.view.View
 import android.webkit.ValueCallback
@@ -53,6 +54,18 @@ class EeWebChromeClient(
 
     override fun onReceivedTitle(view: WebView?, title: String?) {
         onEvent(WebViewEvent.TitleChanged(tabId, title.orEmpty()))
+    }
+
+    override fun onReceivedIcon(view: WebView?, icon: Bitmap?) {
+        if (icon == null || icon.isRecycled) return
+        val pageUrl = view?.url?.trim().orEmpty()
+        if (pageUrl.isEmpty() || pageUrl.startsWith("about:") || pageUrl.startsWith("data:")) {
+            return
+        }
+        val copy = runCatching {
+            icon.copy(Bitmap.Config.ARGB_8888, false)
+        }.getOrNull() ?: return
+        onEvent(WebViewEvent.IconReceived(tabId = tabId, pageUrl = pageUrl, icon = copy))
     }
 
     override fun onShowFileChooser(

@@ -6,6 +6,7 @@ import kotlinx.coroutines.flow.Flow
 
 class BookmarkRepository(
     private val dao: BookmarkDao,
+    private val iconStore: BookmarkIconStore? = null,
 ) {
     val bookmarks: Flow<List<BookmarkEntity>> = dao.observeAll()
     val shortcuts: Flow<List<BookmarkEntity>> = dao.observeShortcuts()
@@ -80,7 +81,10 @@ class BookmarkRepository(
         }
     }
 
-    suspend fun delete(id: Long) = dao.deleteById(id)
+    suspend fun delete(id: Long) {
+        dao.deleteById(id)
+        iconStore?.delete(id)
+    }
 
     suspend fun isBookmarked(url: String): Boolean = dao.findByUrl(url) != null
 }

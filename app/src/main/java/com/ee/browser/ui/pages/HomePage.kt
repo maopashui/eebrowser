@@ -1,5 +1,7 @@
 package com.ee.browser.ui.pages
 
+import android.graphics.BitmapFactory
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -24,10 +26,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.boundsInParent
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInParent
@@ -53,6 +58,7 @@ data class ShortcutBookmark(
     val title: String,
     val url: String,
     val glyph: String,
+    val iconPath: String? = null,
 )
 
 private const val SHORTCUT_COLUMNS = 5
@@ -278,18 +284,35 @@ private fun ShortcutItem(
             modifier = Modifier
                 .size(48.dp)
                 .border(EeSpacing.Hairline, EeColor.Hairline, EeShape.Lg)
-                .background(EeColor.SurfaceContainerLowest, EeShape.Lg),
+                .background(EeColor.SurfaceContainerLowest, EeShape.Lg)
+                .clip(EeShape.Lg),
             contentAlignment = Alignment.Center,
         ) {
-            Text(
-                text = item.glyph,
-                style = EeTypography.titleSmall.copy(
-                    fontWeight = FontWeight.Bold,
-                    color = EeColor.TextPrimary,
-                ),
-                maxLines = 1,
-                textAlign = TextAlign.Center,
-            )
+            val iconBitmap = remember(item.iconPath) {
+                item.iconPath?.let { path ->
+                    runCatching { BitmapFactory.decodeFile(path) }.getOrNull()
+                }
+            }
+            if (iconBitmap != null) {
+                Image(
+                    bitmap = iconBitmap.asImageBitmap(),
+                    contentDescription = item.title,
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(8.dp),
+                )
+            } else {
+                Text(
+                    text = item.glyph,
+                    style = EeTypography.titleSmall.copy(
+                        fontWeight = FontWeight.Bold,
+                        color = EeColor.TextPrimary,
+                    ),
+                    maxLines = 1,
+                    textAlign = TextAlign.Center,
+                )
+            }
         }
         Text(
             text = item.title,

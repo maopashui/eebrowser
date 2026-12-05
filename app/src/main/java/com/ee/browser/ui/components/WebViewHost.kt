@@ -141,14 +141,12 @@ fun WebViewHost(
 }
 
 /**
- * Nested-collapse chrome (Alook / AppBar style):
- * - Search bar + page move as one unit near the top.
- * - Finger up first collapses the bar (page stays at scrollY=0); only after the bar is
- *   fully gone does the page itself scroll.
- * - Finger down at page top expands the bar back out.
- * - Mid-page fast fling toward top → reveal bar mid-deceleration while momentum remains.
- * - Fast fling that lands on absolute top → bar expands as leftover "page" travel.
- * - WebView layout size never changes — only translation — so no scroll feedback jitter.
+ * Top chrome collapse synced with page scroll (1:1, no midpoint snap):
+ * - Touches go to the WebView first so in-page lists can scroll immediately.
+ * - Main-document scroll-down is converted into bar collapse (scroll undone) until
+ *   the bar is fully hidden; then the page scrolls normally.
+ * - At page top, finger-down expands the bar 1:1; release leaves it where it is.
+ * - Mid-page fast fling toward top can still reveal the bar.
  */
 private class SwipeNavigationLayout(context: Context) : FrameLayout(context) {
     var barHeightPx: Float = 0f
@@ -163,12 +161,10 @@ private class SwipeNavigationLayout(context: Context) : FrameLayout(context) {
     private val density = resources.displayMetrics.density
     private val edgeZonePx = 32 * density
     private val triggerDistance = 64 * density
-    private val flingCollapseVelocity = 700 * density
     /** Finger flicked toward page top (positive yVelocity) on a long page. */
     private val flingRevealVelocity = 900 * density
     /** Start revealing while still clearly moving — not near a full stop. */
     private val revealWhileMovingPx = 1600 * density
-    private val scrollDeltaMin = (4 * density).toInt().coerceAtLeast(2)
     private val pullStartSlop = touchSlop * 2.5f
     private val pullTriggerDistance = 80 * density
     private val pullMaxDistance = 120 * density
@@ -180,12 +176,13 @@ private class SwipeNavigationLayout(context: Context) : FrameLayout(context) {
     private var collapseAnimator: ValueAnimator? = null
     private var velocityTracker: VelocityTracker? = null
 
-    private var drivingCollapse = false
+    private var drivingExpand = false
     private var sentCancelToChild = false
     private var edgeBackEligible = false
     private var edgeForwardEligible = false
     private var triggered = false
     private var fingerDown = false
+    private var ignoringScroll = false
 
     private var pullAllowedForGesture = false
     private var innerScrolledDown = false
@@ -213,8 +210,7 @@ private class SwipeNavigationLayout(context: Context) : FrameLayout(context) {
         val height = barHeightPx.coerceAtLeast(1f)
         val next = px.coerceIn(0f, height)
         if (abs(next - collapsePx) < 0.5f) return
-        // Don't fight an in-progress user gesture / animator.
-        if (drivingCollapse || collapseAnimator?.isRunning == true) return
+        if (drivingExpand || collapseAnimator?.isRunning == true) return
         collapsePx = next
     }
 
@@ -252,8 +248,6 @@ private class SwipeNavigationLayout(context: Context) : FrameLayout(context) {
     }
 
     private fun revealDurationForVelocity(velocityPxPerSec: Float): Long {
-        // Faster remaining speed → shorter expand so the bar finishes while the page
-        // still has kinetic travel (avoids a late "squeeze" when motion is gone).
         val v = abs(velocityPxPerSec)
         return when {
             v > 3500f * density -> 140L
@@ -263,7 +257,6 @@ private class SwipeNavigationLayout(context: Context) : FrameLayout(context) {
         }
     }
 
-    /** Fallback if scroll callbacks are sparse — still start before a full stop. */
     private fun revealFallbackDelay(velocityPxPerSec: Float): Long {
         val v = abs(velocityPxPerSec)
         return when {
@@ -279,7 +272,7 @@ private class SwipeNavigationLayout(context: Context) : FrameLayout(context) {
     }
 
     private fun startFlingReveal(velocityHint: Float) {
-        if (fingerDown || drivingCollapse) return
+        if (fingerDown || drivingExpand) return
         if (collapsePx <= 0.5f) {
             cancelFlingReveal()
             return
@@ -293,17 +286,21 @@ private class SwipeNavigationLayout(context: Context) : FrameLayout(context) {
         flingPeakAbsVel = abs(releaseYVel)
         revealArmedAtMs = SystemClock.uptimeMillis()
         removeCallbacks(flingRevealRunnable)
-        // Arm early; handleWebScroll starts the expand mid-deceleration.
         postDelayed(flingRevealRunnable, revealFallbackDelay(releaseYVel))
     }
 
     private fun expandBarAsPageContinuation(velocityHint: Float) {
         cancelFlingReveal()
-        if (collapsePx <= 0.5f || drivingCollapse || fingerDown) return
+        if (collapsePx <= 0.5f || drivingExpand || fingerDown) return
         animateCollapseTo(0f, revealDurationForVelocity(velocityHint))
     }
 
+    /**
+     * Convert main-document scroll into chrome collapse (1:1) while the bar still has
+     * room. Inner overflow lists that don't change WebView.scrollY are unaffected.
+     */
     private fun handleWebScroll(scrollY: Int, oldScrollY: Int) {
+        if (ignoringScroll) return
         val dy = scrollY - oldScrollY
         val height = barHeightPx.coerceAtLeast(1f)
         val now = SystemClock.uptimeMillis()
@@ -313,18 +310,37 @@ private class SwipeNavigationLayout(context: Context) : FrameLayout(context) {
         }
         lastScrollAtMs = now
 
-        // Scrolling into content → bar stays fully collapsed.
-        if (dy >= scrollDeltaMin && scrollY > 1 && !drivingCollapse) {
+        // Scroll down → collapse bar first by undoing that portion of page scroll.
+        if (dy > 0 && collapsePx < height - 0.5f && !drivingExpand) {
             cancelFlingReveal()
-            if (collapsePx < height - 0.5f) {
-                setCollapseImmediate(height)
+            val room = height - collapsePx
+            val take = dy.toFloat().coerceAtMost(room)
+            if (take > 0.5f) {
+                setCollapseImmediate(collapsePx + take)
+                val undo = take.roundToInt()
+                if (undo != 0) {
+                    val wv = currentWebView()
+                    if (wv != null) {
+                        ignoringScroll = true
+                        wv.scrollBy(0, -undo)
+                        ignoringScroll = false
+                    }
+                }
             }
             return
         }
 
-        // Landed on absolute top: leftover fling travel expands the bar as page unit.
-        if (scrollY <= 1 && dy <= 0 && !drivingCollapse) {
-            if (!fingerDown) {
+        // Already into the page: keep bar fully collapsed.
+        if (dy > 0 && scrollY > 1 && collapsePx < height - 0.5f && !drivingExpand) {
+            cancelFlingReveal()
+            setCollapseImmediate(height)
+            return
+        }
+
+        // Absolute top after a fast upward fling: expand as leftover page travel.
+        // Do not auto-expand a partial collapse left intentionally by the finger.
+        if (scrollY <= 1 && dy <= 0 && !drivingExpand && !fingerDown) {
+            if (waitingFlingReveal || abs(scrollVelocityY) > flingRevealVelocity) {
                 expandBarAsPageContinuation(
                     velocityHint = maxOf(abs(scrollVelocityY), flingRevealVelocity),
                 )
@@ -338,7 +354,6 @@ private class SwipeNavigationLayout(context: Context) : FrameLayout(context) {
             if (speed > flingPeakAbsVel) flingPeakAbsVel = speed
 
             val elapsed = now - revealArmedAtMs
-            // Trigger once we've left the peak and entered the mid band — still moving.
             val decelerating = speed < flingPeakAbsVel * 0.88f
             val midBand = (flingPeakAbsVel * 0.62f).coerceAtLeast(revealWhileMovingPx)
             val earlyStart =
@@ -422,7 +437,7 @@ private class SwipeNavigationLayout(context: Context) : FrameLayout(context) {
                 downRawY = ev.rawY
                 lastRawY = ev.rawY
                 fingerDown = true
-                drivingCollapse = false
+                drivingExpand = false
                 sentCancelToChild = false
                 triggered = false
                 edgeBackEligible = downX <= edgeZonePx
@@ -445,7 +460,7 @@ private class SwipeNavigationLayout(context: Context) : FrameLayout(context) {
                 val totalDy = ev.rawY - downRawY
 
                 // Pull-to-refresh when bar fully shown at top.
-                if (pullAllowedForGesture && !innerScrolledDown && !triggered && !drivingCollapse) {
+                if (pullAllowedForGesture && !innerScrolledDown && !triggered && !drivingExpand) {
                     val atTopNow = pageAtTop()
                     if (!pulling && atTopNow && collapsePx < 1f &&
                         totalDy > pullStartSlop && totalDy > abs(totalDx) * 2.0f
@@ -468,60 +483,32 @@ private class SwipeNavigationLayout(context: Context) : FrameLayout(context) {
                     }
                 }
 
-                // Nested collapse: bar + page are one unit near the top.
+                // Expand chrome 1:1 at page top (WebView cannot scroll further up).
                 val atTop = pageAtTop()
                 val verticalIntent = abs(totalDy) > touchSlop && abs(totalDy) > abs(totalDx) * 1.2f
-                if (verticalIntent && abs(fingerDy) > 0.1f) {
-                    var consumed = false
-                    if (fingerDy < 0f) {
-                        // Finger up → collapse bar first (hide with the "unit").
-                        if (collapsePx < height && (atTop || collapsePx > 0.5f || drivingCollapse)) {
-                            val next = (collapsePx - fingerDy).coerceIn(0f, height)
-                            setCollapseImmediate(next)
-                            drivingCollapse = next < height
-                            consumed = true
-                        }
-                    } else {
-                        // Finger down → expand bar only when page is at top.
-                        if (collapsePx > 0.5f && atTop) {
-                            val next = (collapsePx - fingerDy).coerceIn(0f, height)
-                            setCollapseImmediate(next)
-                            drivingCollapse = next > 0f
-                            consumed = true
+                if (verticalIntent && fingerDy > 0.1f && collapsePx > 0.5f && atTop) {
+                    val next = (collapsePx - fingerDy).coerceIn(0f, height)
+                    setCollapseImmediate(next)
+                    drivingExpand = next > 0.5f
+                    cancelChildTouch(ev)
+                    if (next <= 0.5f) {
+                        // Fully expanded: hand off to pull-to-refresh if still dragging down.
+                        drivingExpand = false
+                        if (pullAllowedForGesture || (topBarVisible && pageAtTop())) {
+                            pullAllowedForGesture = true
+                            pulling = true
+                            pullOffset = 0f
+                            onPullStateChanged(0f, false)
                         }
                     }
-                    if (consumed) {
-                        cancelChildTouch(ev)
-                        // While partially collapsed, keep owning the gesture.
-                        if (collapsePx > 0.5f && collapsePx < height - 0.5f) {
-                            return true
-                        }
-                        // Fully collapsed + finger still up: let subsequent moves scroll the page.
-                        if (collapsePx >= height - 0.5f && fingerDy < 0f) {
-                            drivingCollapse = false
-                            // Fall through to child for page scroll — but we already canceled;
-                            // synthesize a DOWN so WebView can start scrolling.
-                            if (sentCancelToChild) {
-                                sentCancelToChild = false
-                                val down = MotionEvent.obtain(ev).apply {
-                                    action = MotionEvent.ACTION_DOWN
-                                }
-                                super.dispatchTouchEvent(down)
-                                down.recycle()
-                            }
-                        }
-                        // Fully expanded + finger down: keep consuming (pull / idle).
-                        if (collapsePx <= 0.5f && fingerDy > 0f) {
-                            return true
-                        }
-                        if (collapsePx > 0.5f && collapsePx < height - 0.5f) {
-                            return true
-                        }
-                    }
+                    return true
+                }
+                if (drivingExpand) {
+                    return true
                 }
 
                 // Edge-only horizontal swipe for back/forward.
-                if ((edgeBackEligible || edgeForwardEligible) && !triggered && !drivingCollapse) {
+                if ((edgeBackEligible || edgeForwardEligible) && !triggered) {
                     if (abs(totalDy) > touchSlop * 2 && abs(totalDy) > abs(totalDx)) {
                         edgeBackEligible = false
                         edgeForwardEligible = false
@@ -548,35 +535,24 @@ private class SwipeNavigationLayout(context: Context) : FrameLayout(context) {
                 velocityTracker?.recycle()
                 velocityTracker = null
                 fingerDown = false
+                // Leave collapse where the finger left it — no midpoint snap.
+                drivingExpand = false
+                edgeBackEligible = false
+                edgeForwardEligible = false
+                pullAllowedForGesture = false
 
-                if (drivingCollapse || (collapsePx > 0.5f && collapsePx < height - 0.5f)) {
-                    // Snap bar fully open or closed based on fling / midpoint.
-                    val target = when {
-                        yVel > flingCollapseVelocity -> 0f
-                        yVel < -flingCollapseVelocity -> height
-                        collapsePx >= height * 0.45f -> height
-                        else -> 0f
-                    }
-                    animateCollapseTo(target, revealDurationForVelocity(yVel))
-                } else if (
-                    collapsePx >= height - 0.5f &&
+                if (collapsePx >= height - 0.5f &&
                     yVel > flingRevealVelocity &&
                     !pageAtTop()
                 ) {
-                    // Mid-page fast fling toward top → reveal after settle, velocity-timed.
                     requestFlingReveal(yVel)
                 } else if (
                     collapsePx >= height - 0.5f &&
                     yVel > flingRevealVelocity &&
                     pageAtTop()
                 ) {
-                    // Already at top with leftover fling → expand as page continuation.
                     expandBarAsPageContinuation(yVel)
                 }
-                drivingCollapse = false
-                edgeBackEligible = false
-                edgeForwardEligible = false
-                pullAllowedForGesture = false
 
                 if (pulling) {
                     val shouldRefresh = pullOffset >= pullTriggerDistance
@@ -594,7 +570,7 @@ private class SwipeNavigationLayout(context: Context) : FrameLayout(context) {
                 velocityTracker = null
                 fingerDown = false
                 cancelFlingReveal()
-                drivingCollapse = false
+                drivingExpand = false
                 edgeBackEligible = false
                 edgeForwardEligible = false
                 pullAllowedForGesture = false
@@ -605,10 +581,6 @@ private class SwipeNavigationLayout(context: Context) : FrameLayout(context) {
                 }
             }
         }
-        return if (sentCancelToChild && ev.actionMasked == MotionEvent.ACTION_MOVE && drivingCollapse) {
-            true
-        } else {
-            super.dispatchTouchEvent(ev)
-        }
+        return super.dispatchTouchEvent(ev)
     }
 }

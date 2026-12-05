@@ -74,6 +74,7 @@ import com.ee.browser.data.preferences.BrowserSettings
 import com.ee.browser.data.preferences.BrowserSettingsStore
 import com.ee.browser.data.preferences.TabSnapshotStore
 import com.ee.browser.feature.adblock.AdBlockEngine
+import com.ee.browser.feature.bookmark.BookmarkIconStore
 import com.ee.browser.feature.bookmark.BookmarkRepository
 import com.ee.browser.feature.bookmark.glyphForTitle
 import com.ee.browser.feature.download.DownloadCoordinator
@@ -185,7 +186,10 @@ private fun BrowserScreenContent(
     }
 
     val db = remember { EeDatabase.get(context) }
-    val bookmarkRepository = remember { BookmarkRepository(db.bookmarkDao()) }
+    val bookmarkIconStore = remember { BookmarkIconStore(context, db.bookmarkDao()) }
+    val bookmarkRepository = remember {
+        BookmarkRepository(db.bookmarkDao(), bookmarkIconStore)
+    }
     val historyRepository = remember { HistoryRepository(db.historyDao()) }
     val downloadRepository = remember { DownloadRepository(db.downloadDao()) }
     val uaManager = remember { UaManager(context) }
@@ -512,6 +516,15 @@ private fun BrowserScreenContent(
         webViewManager.onContextMenu = { menu ->
             contextMenu = menu
         }
+        webViewManager.onFaviconReceived = { pageUrl, icon ->
+            scope.launch {
+                try {
+                    bookmarkIconStore.saveFromVisit(pageUrl, icon)
+                } finally {
+                    if (!icon.isRecycled) icon.recycle()
+                }
+            }
+        }
         webViewManager.onShowFileChooser = { callback, params ->
             pendingFilePathCallback?.onReceiveValue(null)
             pendingFilePathCallback = callback
@@ -557,6 +570,7 @@ private fun BrowserScreenContent(
     val selectedTabId by tabManager.activeTabId.collectAsState()
     val searchEngine = settings.searchEngine
     val shortcuts by bookmarkRepository.shortcuts.collectAsState(initial = emptyList())
+    val bookmarkIconRevision by bookmarkIconStore.revisions.collectAsState()
 
     // Only subscribe to heavy Room lists while their panels / omnibox suggest are open.
     var bookmarks by remember { mutableStateOf(emptyList<com.ee.browser.data.db.entity.BookmarkEntity>()) }
@@ -605,13 +619,14 @@ private fun BrowserScreenContent(
             )
         }
     }
-    val homeShortcuts = remember(shortcuts) {
+    val homeShortcuts = remember(shortcuts, bookmarkIconRevision) {
         shortcuts.map {
             ShortcutBookmark(
                 id = it.id.toString(),
                 title = it.title,
                 url = it.url,
                 glyph = glyphForTitle(it.title),
+                iconPath = bookmarkIconStore.pathIfExists(it.id),
             )
         }
     }

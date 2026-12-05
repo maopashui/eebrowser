@@ -2,6 +2,7 @@ package com.ee.browser.core.webview
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
@@ -95,6 +96,12 @@ class WebViewManager(
             fileChooserParams: WebChromeClient.FileChooserParams,
         ) -> Boolean
     )? = null
+
+    /**
+     * Site favicon from a real page visit. Caller owns [Bitmap] and should recycle
+     * after persisting. Not invoked for private tabs.
+     */
+    var onFaviconReceived: ((pageUrl: String, icon: Bitmap) -> Unit)? = null
 
     fun getState(tabId: String): TabWebState =
         states[tabId] ?: TabWebState(tabId = tabId)
@@ -731,6 +738,19 @@ class WebViewManager(
                         progress = 1f,
                     )
                 }
+            }
+            is WebViewEvent.IconReceived -> {
+                val private = states[event.tabId]?.isPrivate == true
+                if (private) {
+                    if (!event.icon.isRecycled) event.icon.recycle()
+                    return
+                }
+                val sink = onFaviconReceived
+                if (sink == null) {
+                    if (!event.icon.isRecycled) event.icon.recycle()
+                    return
+                }
+                sink(event.pageUrl, event.icon)
             }
         }
     }

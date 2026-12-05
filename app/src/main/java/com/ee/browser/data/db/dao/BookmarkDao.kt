@@ -22,6 +22,9 @@ interface BookmarkDao {
     @Query("SELECT * FROM bookmarks WHERE url = :url LIMIT 1")
     suspend fun findByUrl(url: String): BookmarkEntity?
 
+    @Query("SELECT * FROM bookmarks")
+    suspend fun getAll(): List<BookmarkEntity>
+
     @Query("SELECT COUNT(*) FROM bookmarks")
     suspend fun count(): Int
 

@@ -1,5 +1,6 @@
 package com.ee.browser.core.webview
 
+import android.graphics.Bitmap
 import com.ee.browser.core.security.SslState
 
 sealed interface WebViewEvent {
@@ -51,5 +52,12 @@ sealed interface WebViewEvent {
         override val tabId: String,
         val url: String,
         val message: String,
+    ) : WebViewEvent
+
+    /** Favicon delivered by Chromium while browsing — not a proactive fetch. */
+    data class IconReceived(
+        override val tabId: String,
+        val pageUrl: String,
+        val icon: Bitmap,
     ) : WebViewEvent
 }
