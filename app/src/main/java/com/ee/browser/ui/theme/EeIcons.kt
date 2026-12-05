@@ -129,6 +129,71 @@ object EeIcons {
         }
     }
 
+    /** QR / barcode scan corners. */
+    val QrScan: ImageVector by lazy {
+        thinIcon("QrScan") {
+            moveTo(5.5f, 9f)
+            verticalLineTo(5.5f)
+            horizontalLineTo(9f)
+            moveTo(15f, 5.5f)
+            horizontalLineTo(18.5f)
+            verticalLineTo(9f)
+            moveTo(18.5f, 15f)
+            verticalLineTo(18.5f)
+            horizontalLineTo(15f)
+            moveTo(9f, 18.5f)
+            horizontalLineTo(5.5f)
+            verticalLineTo(15f)
+        }
+    }
+
+    val FlashOn: ImageVector by lazy {
+        thinIcon("FlashOn") {
+            moveTo(8.5f, 3.5f)
+            horizontalLineTo(14.5f)
+            lineTo(12.2f, 10.5f)
+            horizontalLineTo(15.5f)
+            lineTo(8.5f, 20.5f)
+            verticalLineTo(12.5f)
+            horizontalLineTo(6.5f)
+            close()
+        }
+    }
+
+    val FlashOff: ImageVector by lazy {
+        thinIcon("FlashOff") {
+            moveTo(8.5f, 3.5f)
+            horizontalLineTo(14.5f)
+            lineTo(12.2f, 10.5f)
+            horizontalLineTo(15.5f)
+            lineTo(8.5f, 20.5f)
+            verticalLineTo(12.5f)
+            horizontalLineTo(6.5f)
+            close()
+            moveTo(5f, 5f)
+            lineTo(19f, 19f)
+        }
+    }
+
+    val PhotoLibrary: ImageVector by lazy {
+        thinIcon("PhotoLibrary") {
+            moveTo(5.5f, 7.5f)
+            horizontalLineTo(16.5f)
+            verticalLineTo(18.5f)
+            horizontalLineTo(5.5f)
+            close()
+            moveTo(8f, 5.5f)
+            horizontalLineTo(18.5f)
+            verticalLineTo(16f)
+            moveTo(8f, 14.5f)
+            lineTo(10.2f, 12f)
+            lineTo(11.8f, 13.8f)
+            lineTo(14.2f, 10.8f)
+            lineTo(16.5f, 14.5f)
+            close()
+        }
+    }
+
     val Refresh: ImageVector by lazy {
         thinIcon("Refresh") {
             moveTo(19f, 12f)

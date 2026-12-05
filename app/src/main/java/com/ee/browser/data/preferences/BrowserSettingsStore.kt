@@ -26,12 +26,14 @@ data class BrowserSettings(
     val searchEngine: SearchEngine = SearchEngine.Bing,
     val language: AppLanguage = AppLanguage.Zh,
     val clearOnExitHistory: Boolean = false,
+    val clearOnExitTabs: Boolean = false,
     val clearOnExitCache: Boolean = false,
     val clearOnExitPasswords: Boolean = false,
     val clearOnExitCookies: Boolean = false,
 ) {
     val hasClearOnExit: Boolean
-        get() = clearOnExitHistory || clearOnExitCache || clearOnExitPasswords || clearOnExitCookies
+        get() = clearOnExitHistory || clearOnExitTabs || clearOnExitCache ||
+            clearOnExitPasswords || clearOnExitCookies
 }
 
 class BrowserSettingsStore(
@@ -45,9 +47,15 @@ class BrowserSettingsStore(
     private val searchEngineKey = stringPreferencesKey("search_engine_id")
     private val languageKey = stringPreferencesKey("app_language")
     private val clearOnExitHistoryKey = booleanPreferencesKey("clear_on_exit_history")
+    private val clearOnExitTabsKey = booleanPreferencesKey("clear_on_exit_tabs")
     private val clearOnExitCacheKey = booleanPreferencesKey("clear_on_exit_cache")
     private val clearOnExitPasswordsKey = booleanPreferencesKey("clear_on_exit_passwords")
     private val clearOnExitCookiesKey = booleanPreferencesKey("clear_on_exit_cookies")
+    /**
+     * Set when the app goes to background/exit with clear-on-exit enabled.
+     * Cleared on [clearPendingClearOnExit] (user returned) or consumed on next cold start.
+     */
+    private val pendingClearOnExitKey = booleanPreferencesKey("pending_clear_on_exit")
 
     val settings: Flow<BrowserSettings> = context.browserSettingsStore.data.map { prefs ->
         BrowserSettings(
@@ -59,6 +67,7 @@ class BrowserSettingsStore(
             searchEngine = SearchEngine.fromId(prefs[searchEngineKey].orEmpty()),
             language = AppLanguage.fromId(prefs[languageKey]),
             clearOnExitHistory = prefs[clearOnExitHistoryKey] ?: false,
+            clearOnExitTabs = prefs[clearOnExitTabsKey] ?: false,
             clearOnExitCache = prefs[clearOnExitCacheKey] ?: false,
             clearOnExitPasswords = prefs[clearOnExitPasswordsKey] ?: false,
             clearOnExitCookies = prefs[clearOnExitCookiesKey] ?: false,
@@ -97,6 +106,10 @@ class BrowserSettingsStore(
         context.browserSettingsStore.edit { it[clearOnExitHistoryKey] = enabled }
     }
 
+    suspend fun setClearOnExitTabs(enabled: Boolean) {
+        context.browserSettingsStore.edit { it[clearOnExitTabsKey] = enabled }
+    }
+
     suspend fun setClearOnExitCache(enabled: Boolean) {
         context.browserSettingsStore.edit { it[clearOnExitCacheKey] = enabled }
     }
@@ -107,6 +120,29 @@ class BrowserSettingsStore(
 
     suspend fun setClearOnExitCookies(enabled: Boolean) {
         context.browserSettingsStore.edit { it[clearOnExitCookiesKey] = enabled }
+    }
+
+    /** Mark that clear-on-exit should run if the process dies before the user returns. */
+    suspend fun markPendingClearOnExit() {
+        context.browserSettingsStore.edit { it[pendingClearOnExitKey] = true }
+    }
+
+    /** User returned to the app — cancel the deferred clear. */
+    suspend fun clearPendingClearOnExit() {
+        context.browserSettingsStore.edit { it[pendingClearOnExitKey] = false }
+    }
+
+    /**
+     * Atomically read-and-clear the pending flag for next-launch cleanup.
+     * @return true if a deferred clear should run now.
+     */
+    suspend fun consumePendingClearOnExit(): Boolean {
+        var pending = false
+        context.browserSettingsStore.edit { prefs ->
+            pending = prefs[pendingClearOnExitKey] == true
+            prefs[pendingClearOnExitKey] = false
+        }
+        return pending
     }
 
     suspend fun toggleUiNightMode(current: Boolean) = setUiNightMode(!current)

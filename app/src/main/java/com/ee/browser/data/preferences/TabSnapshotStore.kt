@@ -43,6 +43,14 @@ class TabSnapshotStore(
         }
     }
 
+    /** Drop persisted session so the next restore starts from a single home tab. */
+    suspend fun clear() {
+        context.tabDataStore.edit { prefs ->
+            prefs.remove(key)
+            prefs.remove(legacyKey)
+        }
+    }
+
     private fun encodeSession(session: TabsSessionSnapshot): String {
         val tabsArr = JSONArray()
         session.tabs.forEach { tabsArr.put(it.toJson()) }

@@ -1,9 +1,14 @@
 package com.ee.browser.ui.components
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -11,6 +16,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
@@ -24,7 +30,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
@@ -32,7 +41,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ee.browser.ui.theme.EeColor
 import com.ee.browser.ui.theme.EeIcons
-import com.ee.browser.ui.theme.EeShape
 import com.ee.browser.ui.theme.EeSpacing
 import com.ee.browser.ui.theme.EeTypography
 import com.ee.browser.ui.theme.LocalEeStrings
@@ -42,6 +50,20 @@ enum class SslDisplayState {
     Insecure,
     None,
 }
+
+private enum class LeadingIconKind {
+    Search,
+    Secure,
+    Insecure,
+    Loading,
+    None,
+}
+
+/** Leading omnibox icon size — matches the loaded-page lock/public icon. */
+private val OmniboxLeadingIconSize = 18.dp
+
+/** Gap from leading icon to title/hint text (loaded-page baseline). */
+private val OmniboxIconTextGap = EeSpacing.Sm
 
 @Composable
 fun AddressBar(
@@ -60,8 +82,10 @@ fun AddressBar(
     onStopLoading: () -> Unit,
     onSearchEngineClick: () -> Unit,
     modifier: Modifier = Modifier,
-    /** Home tab: blank title area, no refresh/stop control. */
+    /** Home tab: search affordance + hint, no refresh/stop control. */
     isHomePage: Boolean = false,
+    onScanClick: (() -> Unit)? = null,
+    onOmniboxBoundsInWindow: ((Rect) -> Unit)? = null,
 ) {
     val str = LocalEeStrings.current
     Column(modifier = modifier.fillMaxWidth().background(EeColor.SurfaceContainerLowest)) {
@@ -69,34 +93,26 @@ fun AddressBar(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(EeSpacing.OmniboxHeight)
-                .padding(horizontal = EeSpacing.Sm),
+                .padding(horizontal = EeSpacing.Sm)
+                .onGloballyPositioned { coords ->
+                    onOmniboxBoundsInWindow?.invoke(coords.boundsInWindow())
+                },
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(EeSpacing.Xs),
         ) {
-            if (isEditing) {
-                BrowserIconButton(
-                    imageVector = EeIcons.Search,
-                    contentDescription = "切换搜索引擎",
-                    onClick = onSearchEngineClick,
-                    tint = EeColor.TextMuted,
-                )
-            } else {
-                when (sslState) {
-                    SslDisplayState.Secure -> BrowserIcon(
-                        imageVector = EeIcons.Lock,
-                        contentDescription = "安全连接",
-                        tint = EeColor.TextMuted,
-                        size = 18.dp,
-                    )
-                    SslDisplayState.Insecure -> BrowserIcon(
-                        imageVector = EeIcons.Public,
-                        contentDescription = "不安全连接",
-                        tint = EeColor.TextMuted,
-                        size = 18.dp,
-                    )
-                    SslDisplayState.None -> Spacer(modifier = Modifier.width(EeSpacing.Sm))
-                }
+            val leadingKind = when {
+                isEditing || isHomePage -> LeadingIconKind.Search
+                isLoading -> LeadingIconKind.Loading
+                sslState == SslDisplayState.Secure -> LeadingIconKind.Secure
+                sslState == SslDisplayState.Insecure -> LeadingIconKind.Insecure
+                else -> LeadingIconKind.None
             }
+
+            OmniboxLeadingIcon(
+                kind = leadingKind,
+                onSearchClick = if (isEditing) onSearchEngineClick else null,
+            )
+
+            Spacer(modifier = Modifier.width(OmniboxIconTextGap))
 
             if (isEditing) {
                 val focusRequester = remember { FocusRequester() }
@@ -115,7 +131,7 @@ fun AddressBar(
                     modifier = Modifier
                         .weight(1f)
                         .focusRequester(focusRequester)
-                        .padding(horizontal = EeSpacing.Xs, vertical = EeSpacing.Xs),
+                        .padding(vertical = EeSpacing.Xs),
                     decorationBox = { inner ->
                         Box(contentAlignment = Alignment.CenterStart) {
                             if (editText.isEmpty()) {
@@ -134,6 +150,8 @@ fun AddressBar(
                         contentDescription = str.clearInput,
                         onClick = { onEditTextChange("") },
                         tint = EeColor.TextMuted,
+                        iconSize = OmniboxLeadingIconSize,
+                        hitSize = 32.dp,
                     )
                 }
                 Text(
@@ -145,7 +163,7 @@ fun AddressBar(
                 )
             } else {
                 val display = when {
-                    isHomePage -> str.home
+                    isHomePage -> str.searchOrUrlHint
                     title.isNotBlank() -> title
                     else -> url
                 }
@@ -164,7 +182,7 @@ fun AddressBar(
                     modifier = Modifier
                         .weight(1f)
                         .clickable(onClick = onStartEdit)
-                        .padding(horizontal = EeSpacing.Xs),
+                        .padding(vertical = EeSpacing.Xs),
                 )
                 if (!isHomePage) {
                     if (isLoading) {
@@ -173,6 +191,8 @@ fun AddressBar(
                             contentDescription = str.stopLoading,
                             onClick = onStopLoading,
                             tint = EeColor.TextMuted,
+                            iconSize = OmniboxLeadingIconSize,
+                            hitSize = 32.dp,
                         )
                     } else {
                         BrowserIconButton(
@@ -180,10 +200,21 @@ fun AddressBar(
                             contentDescription = str.reload,
                             onClick = onReload,
                             tint = EeColor.TextMuted,
+                            iconSize = OmniboxLeadingIconSize,
+                            hitSize = 32.dp,
                         )
                     }
+                } else if (onScanClick != null) {
+                    BrowserIconButton(
+                        imageVector = EeIcons.QrScan,
+                        contentDescription = str.scanCode,
+                        onClick = onScanClick,
+                        tint = EeColor.TextMuted,
+                        iconSize = OmniboxLeadingIconSize,
+                        hitSize = 32.dp,
+                    )
                 } else {
-                    Spacer(modifier = Modifier.width(36.dp))
+                    Spacer(modifier = Modifier.width(32.dp))
                 }
             }
         }
@@ -195,6 +226,66 @@ fun AddressBar(
                 color = EeColor.Accent,
                 trackColor = EeColor.SurfaceContainer,
             )
+        }
+    }
+}
+
+@Composable
+private fun OmniboxLeadingIcon(
+    kind: LeadingIconKind,
+    onSearchClick: (() -> Unit)?,
+) {
+    Box(
+        modifier = Modifier.size(OmniboxLeadingIconSize),
+        contentAlignment = Alignment.Center,
+    ) {
+        AnimatedContent(
+            targetState = kind,
+            transitionSpec = {
+                (fadeIn() + scaleIn(initialScale = 0.82f)) togetherWith
+                    (fadeOut() + scaleOut(targetScale = 0.82f))
+            },
+            label = "omniboxLeading",
+        ) { current ->
+            when (current) {
+                LeadingIconKind.Search -> {
+                    val iconMod = if (onSearchClick != null) {
+                        Modifier.clickable(
+                            indication = null,
+                            interactionSource = remember { MutableInteractionSource() },
+                            onClick = onSearchClick,
+                        )
+                    } else {
+                        Modifier
+                    }
+                    BrowserIcon(
+                        imageVector = EeIcons.Search,
+                        contentDescription = if (onSearchClick != null) "切换搜索引擎" else null,
+                        tint = EeColor.TextMuted,
+                        size = OmniboxLeadingIconSize,
+                        modifier = iconMod,
+                    )
+                }
+                LeadingIconKind.Secure -> BrowserIcon(
+                    imageVector = EeIcons.Lock,
+                    contentDescription = "安全连接",
+                    tint = EeColor.TextMuted,
+                    size = OmniboxLeadingIconSize,
+                )
+                LeadingIconKind.Insecure -> BrowserIcon(
+                    imageVector = EeIcons.Public,
+                    contentDescription = "不安全连接",
+                    tint = EeColor.TextMuted,
+                    size = OmniboxLeadingIconSize,
+                )
+                LeadingIconKind.Loading -> BrowserIcon(
+                    imageVector = EeIcons.Public,
+                    contentDescription = "加载中",
+                    tint = EeColor.TextMuted.copy(alpha = 0.55f),
+                    size = OmniboxLeadingIconSize,
+                )
+                LeadingIconKind.None -> Spacer(modifier = Modifier.size(OmniboxLeadingIconSize))
+            }
         }
     }
 }

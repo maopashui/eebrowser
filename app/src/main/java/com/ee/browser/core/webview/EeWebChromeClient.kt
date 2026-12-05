@@ -1,6 +1,8 @@
 package com.ee.browser.core.webview
 
+import android.net.Uri
 import android.view.View
+import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebView
 
@@ -9,6 +11,10 @@ class EeWebChromeClient(
     private val onEvent: (WebViewEvent) -> Unit,
     private val onEnterFullscreen: (View, CustomViewCallback) -> Unit = { _, _ -> },
     private val onExitFullscreen: () -> Unit = {},
+    private val onShowFileChooser: (
+        ValueCallback<Array<Uri>>,
+        FileChooserParams,
+    ) -> Boolean = { _, _ -> false },
 ) : WebChromeClient() {
 
     private var lastEmittedProgress = -1
@@ -47,6 +53,18 @@ class EeWebChromeClient(
 
     override fun onReceivedTitle(view: WebView?, title: String?) {
         onEvent(WebViewEvent.TitleChanged(tabId, title.orEmpty()))
+    }
+
+    override fun onShowFileChooser(
+        webView: WebView?,
+        filePathCallback: ValueCallback<Array<Uri>>?,
+        fileChooserParams: FileChooserParams?,
+    ): Boolean {
+        if (filePathCallback == null || fileChooserParams == null) {
+            filePathCallback?.onReceiveValue(null)
+            return false
+        }
+        return onShowFileChooser(filePathCallback, fileChooserParams)
     }
 
     override fun onShowCustomView(view: View?, callback: CustomViewCallback?) {

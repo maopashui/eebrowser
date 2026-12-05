@@ -14,6 +14,9 @@ interface DownloadDao {
     @Query("SELECT * FROM downloads ORDER BY createdAt DESC")
     fun observeAll(): Flow<List<DownloadEntity>>
 
+    @Query("SELECT * FROM downloads ORDER BY createdAt DESC")
+    suspend fun getAll(): List<DownloadEntity>
+
     @Query("SELECT * FROM downloads WHERE status IN (:statuses)")
     suspend fun findByStatuses(statuses: List<DownloadStatus>): List<DownloadEntity>
 

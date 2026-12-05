@@ -56,6 +56,7 @@ fun SettingsPanel(
     onClearCache: () -> Unit,
     onRefreshCacheSize: () -> Unit,
     onClearOnExitHistory: (Boolean) -> Unit,
+    onClearOnExitTabs: (Boolean) -> Unit,
     onClearOnExitCache: (Boolean) -> Unit,
     onClearOnExitPasswords: (Boolean) -> Unit,
     onClearOnExitCookies: (Boolean) -> Unit,
@@ -102,6 +103,7 @@ fun SettingsPanel(
             onClearCache = onClearCache,
             onRefreshCacheSize = onRefreshCacheSize,
             onClearOnExitHistory = onClearOnExitHistory,
+            onClearOnExitTabs = onClearOnExitTabs,
             onClearOnExitCache = onClearOnExitCache,
             onClearOnExitPasswords = onClearOnExitPasswords,
             onClearOnExitCookies = onClearOnExitCookies,
@@ -293,6 +295,7 @@ private fun SettingsPrivacyDetail(
     onClearCache: () -> Unit,
     onRefreshCacheSize: () -> Unit,
     onClearOnExitHistory: (Boolean) -> Unit,
+    onClearOnExitTabs: (Boolean) -> Unit,
     onClearOnExitCache: (Boolean) -> Unit,
     onClearOnExitPasswords: (Boolean) -> Unit,
     onClearOnExitCookies: (Boolean) -> Unit,
@@ -344,6 +347,11 @@ private fun SettingsPrivacyDetail(
             title = str.clearOnExitHistory,
             checked = settings.clearOnExitHistory,
             onCheckedChange = onClearOnExitHistory,
+        )
+        BrowserCheckRow(
+            title = str.clearOnExitTabs,
+            checked = settings.clearOnExitTabs,
+            onCheckedChange = onClearOnExitTabs,
         )
         BrowserCheckRow(
             title = str.clearOnExitCache,

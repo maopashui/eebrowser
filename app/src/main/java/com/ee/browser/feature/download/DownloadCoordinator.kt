@@ -239,19 +239,34 @@ class DownloadCoordinator(
             true
         }
 
-    suspend fun deleteFileAndRecord(entity: DownloadEntity) = withContext(Dispatchers.IO) {
+    suspend fun delete(
+        entity: DownloadEntity,
+        deleteLocalFile: Boolean = true,
+    ) = withContext(Dispatchers.IO) {
         activeJobs.remove(entity.systemId)?.cancel()
-        if (entity.localUri.isNotBlank()) {
-            val uri = runCatching { Uri.parse(entity.localUri) }.getOrNull()
-            if (uri != null) {
-                if (uri.scheme == "file") {
-                    uri.path?.let { runCatching { File(it).delete() } }
-                } else {
-                    runCatching { appContext.contentResolver.delete(uri, null, null) }
-                }
-            }
+        if (deleteLocalFile) {
+            deleteLocalFile(entity)
         }
         repository.delete(entity.id)
+    }
+
+    suspend fun clearAll(deleteLocalFiles: Boolean) = withContext(Dispatchers.IO) {
+        activeJobs.values.forEach { it.cancel() }
+        activeJobs.clear()
+        if (deleteLocalFiles) {
+            repository.all().forEach(::deleteLocalFile)
+        }
+        repository.clear()
+    }
+
+    private fun deleteLocalFile(entity: DownloadEntity) {
+        if (entity.localUri.isBlank()) return
+        val uri = runCatching { Uri.parse(entity.localUri) }.getOrNull() ?: return
+        if (uri.scheme == "file") {
+            uri.path?.let { runCatching { File(it).delete() } }
+        } else {
+            runCatching { appContext.contentResolver.delete(uri, null, null) }
+        }
     }
 
     private fun resolveShareableUri(context: Context, entity: DownloadEntity): Uri? {

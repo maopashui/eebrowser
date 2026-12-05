@@ -58,13 +58,16 @@ data class ShortcutBookmark(
 private const val SHORTCUT_COLUMNS = 5
 
 /**
- * Home content: logo, in-place search field, shortcut grid (5 per row)
- * supporting tap to open, long-press to edit, and long-press drag to reorder.
+ * Home content: logo, decoy search field (activates top omnibox), shortcut grid
+ * (5 per row) with tap / long-press edit / drag reorder.
  */
 @Composable
 fun HomePage(
     shortcuts: List<ShortcutBookmark>,
-    onSubmitSearch: (String) -> Unit,
+    onActivateSearch: () -> Unit,
+    searchFieldAlpha: Float = 1f,
+    searchFieldEnabled: Boolean = true,
+    onSearchFieldBoundsInWindow: ((Rect) -> Unit)? = null,
     onShortcutClick: (ShortcutBookmark) -> Unit,
     onShortcutEdit: (ShortcutBookmark, String, String) -> Unit,
     onShortcutDelete: (ShortcutBookmark) -> Unit,
@@ -72,7 +75,6 @@ fun HomePage(
     modifier: Modifier = Modifier,
 ) {
     val str = LocalEeStrings.current
-    var searchText by remember { mutableStateOf("") }
     var editing by remember { mutableStateOf<ShortcutBookmark?>(null) }
     var confirmDelete by remember { mutableStateOf<ShortcutBookmark?>(null) }
 
@@ -106,15 +108,10 @@ fun HomePage(
         )
 
         BrowserSearchField(
-            value = searchText,
-            onValueChange = { searchText = it },
-            onSubmit = { raw ->
-                val trimmed = raw.trim()
-                if (trimmed.isNotEmpty()) {
-                    onSubmitSearch(trimmed)
-                    searchText = ""
-                }
-            },
+            onActivate = onActivateSearch,
+            enabled = searchFieldEnabled,
+            alpha = searchFieldAlpha,
+            onBoundsInWindow = onSearchFieldBoundsInWindow,
             modifier = Modifier.padding(bottom = 36.dp),
         )
 

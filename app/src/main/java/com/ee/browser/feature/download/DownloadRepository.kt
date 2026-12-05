@@ -23,5 +23,7 @@ class DownloadRepository(
 
     suspend fun delete(id: Long) = dao.deleteById(id)
 
+    suspend fun all(): List<DownloadEntity> = dao.getAll()
+
     suspend fun clear() = dao.clearAll()
 }

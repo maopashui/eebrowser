@@ -38,6 +38,7 @@ import com.ee.browser.data.db.entity.HistoryEntity
 import com.ee.browser.feature.search.SearchEngine
 import com.ee.browser.ui.components.ApkActionsSheet
 import com.ee.browser.ui.components.BookmarkEditDialog
+import com.ee.browser.ui.components.BrowserCheckRow
 import com.ee.browser.ui.components.BrowserDialog
 import com.ee.browser.ui.components.BrowserDialogAction
 import com.ee.browser.ui.components.BrowserIconButton
@@ -196,18 +197,23 @@ fun DownloadsPanel(
     onCopyUrl: (DownloadEntity) -> Unit,
     onShare: (DownloadEntity) -> Unit,
     onRename: (DownloadEntity, String) -> Unit,
-    onDeleteFile: (DownloadEntity) -> Unit,
-    onBatchDelete: (List<DownloadEntity>) -> Unit,
+    onDelete: (DownloadEntity, deleteLocalFile: Boolean) -> Unit,
+    onBatchDelete: (List<DownloadEntity>, deleteLocalFile: Boolean) -> Unit,
     onNewDownload: (url: String, fileName: String) -> Unit,
-    onClear: () -> Unit,
+    onClear: (deleteLocalFiles: Boolean) -> Unit,
 ) {
     val str = LocalEeStrings.current
     var confirmClear by remember { mutableStateOf(false) }
+    var clearAlsoDeleteFiles by remember { mutableStateOf(false) }
     var batchMode by remember { mutableStateOf(false) }
     var selectedIds by remember { mutableStateOf(emptySet<Long>()) }
     var actionTarget by remember { mutableStateOf<DownloadEntity?>(null) }
     var apkTarget by remember { mutableStateOf<DownloadEntity?>(null) }
     var renameTarget by remember { mutableStateOf<DownloadEntity?>(null) }
+    var deleteTarget by remember { mutableStateOf<DownloadEntity?>(null) }
+    var deleteAlsoLocalFile by remember { mutableStateOf(true) }
+    var confirmBatchDelete by remember { mutableStateOf(false) }
+    var batchAlsoDeleteFiles by remember { mutableStateOf(true) }
     var showNewDialog by remember { mutableStateOf(false) }
 
     Box(modifier = Modifier.fillMaxSize()) {
@@ -227,7 +233,10 @@ fun DownloadsPanel(
                     BrowserIconButton(
                         imageVector = EeIcons.Delete,
                         contentDescription = "清空记录",
-                        onClick = { confirmClear = true },
+                        onClick = {
+                            clearAlsoDeleteFiles = false
+                            confirmClear = true
+                        },
                         tint = EeColor.TextMuted,
                     )
                 }
@@ -303,10 +312,8 @@ fun DownloadsPanel(
                             ),
                             modifier = Modifier
                                 .clickable(enabled = selectedIds.isNotEmpty()) {
-                                    val targets = downloads.filter { it.id in selectedIds }
-                                    onBatchDelete(targets)
-                                    selectedIds = emptySet()
-                                    batchMode = false
+                                    batchAlsoDeleteFiles = true
+                                    confirmBatchDelete = true
                                 }
                                 .padding(EeSpacing.Sm),
                         )
@@ -376,7 +383,8 @@ fun DownloadsPanel(
                 },
                 onDeleteFile = {
                     actionTarget = null
-                    onDeleteFile(target)
+                    deleteAlsoLocalFile = true
+                    deleteTarget = target
                 },
             )
         }
@@ -475,18 +483,128 @@ fun DownloadsPanel(
         }
     }
 
+    deleteTarget?.let { target ->
+        BrowserDialog(
+            title = str.deleteDownloadTitle,
+            onDismiss = { deleteTarget = null },
+            actions = {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End,
+                ) {
+                    BrowserDialogAction(
+                        text = str.cancel,
+                        onClick = { deleteTarget = null },
+                        muted = true,
+                    )
+                    BrowserDialogAction(
+                        text = str.delete,
+                        destructive = true,
+                        onClick = {
+                            val alsoFile = deleteAlsoLocalFile
+                            deleteTarget = null
+                            onDelete(target, alsoFile)
+                        },
+                    )
+                }
+            },
+        ) {
+            Text(
+                text = str.deleteDownloadMessage,
+                style = EeTypography.bodyMedium.copy(color = EeColor.TextMuted),
+            )
+            if (target.localUri.isNotBlank()) {
+                BrowserCheckRow(
+                    title = str.deleteLocalFileAlso,
+                    checked = deleteAlsoLocalFile,
+                    onCheckedChange = { deleteAlsoLocalFile = it },
+                    modifier = Modifier.padding(horizontal = 0.dp),
+                )
+            }
+        }
+    }
+
+    if (confirmBatchDelete) {
+        val targets = downloads.filter { it.id in selectedIds }
+        BrowserDialog(
+            title = str.deleteDownloadsTitle,
+            onDismiss = { confirmBatchDelete = false },
+            actions = {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End,
+                ) {
+                    BrowserDialogAction(
+                        text = str.cancel,
+                        onClick = { confirmBatchDelete = false },
+                        muted = true,
+                    )
+                    BrowserDialogAction(
+                        text = str.delete,
+                        destructive = true,
+                        onClick = {
+                            val alsoFile = batchAlsoDeleteFiles
+                            confirmBatchDelete = false
+                            onBatchDelete(targets, alsoFile)
+                            selectedIds = emptySet()
+                            batchMode = false
+                        },
+                    )
+                }
+            },
+        ) {
+            Text(
+                text = str.deleteDownloadsMessage(targets.size),
+                style = EeTypography.bodyMedium.copy(color = EeColor.TextMuted),
+            )
+            if (targets.any { it.localUri.isNotBlank() }) {
+                BrowserCheckRow(
+                    title = str.deleteLocalFileAlso,
+                    checked = batchAlsoDeleteFiles,
+                    onCheckedChange = { batchAlsoDeleteFiles = it },
+                    modifier = Modifier.padding(horizontal = 0.dp),
+                )
+            }
+        }
+    }
+
     if (confirmClear) {
         BrowserDialog(
             title = str.clearDownloadsTitle,
-            message = str.clearDownloadsMessage,
-            confirmText = str.clear,
-            confirmDestructive = true,
-            onConfirm = {
-                confirmClear = false
-                onClear()
-            },
             onDismiss = { confirmClear = false },
-        )
+            actions = {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End,
+                ) {
+                    BrowserDialogAction(
+                        text = str.cancel,
+                        onClick = { confirmClear = false },
+                        muted = true,
+                    )
+                    BrowserDialogAction(
+                        text = str.clear,
+                        destructive = true,
+                        onClick = {
+                            val alsoFiles = clearAlsoDeleteFiles
+                            confirmClear = false
+                            onClear(alsoFiles)
+                        },
+                    )
+                }
+            },
+        ) {
+            Text(
+                text = str.clearDownloadsMessage,
+                style = EeTypography.bodyMedium.copy(color = EeColor.TextMuted),
+            )
+            BrowserCheckRow(
+                title = str.deleteLocalFileAlso,
+                checked = clearAlsoDeleteFiles,
+                onCheckedChange = { clearAlsoDeleteFiles = it },
+                modifier = Modifier.padding(horizontal = 0.dp),
+            )
+        }
     }
 }
 

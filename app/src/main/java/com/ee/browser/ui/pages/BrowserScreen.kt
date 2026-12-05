@@ -1,5 +1,6 @@
 package com.ee.browser.ui.pages
 
+import android.Manifest
 import android.app.Activity
 import android.app.role.RoleManager
 import android.content.ClipData
@@ -7,22 +8,28 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ActivityInfo
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import android.view.View
 import android.view.ViewGroup
+import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.widget.FrameLayout
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animate
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -44,10 +51,12 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.IntOffset
@@ -58,6 +67,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.ee.browser.core.security.SslState
 import com.ee.browser.core.webview.TabWebState
 import com.ee.browser.core.webview.WebContextMenu
+import com.ee.browser.core.webview.WebFileUploadHelper
 import com.ee.browser.core.webview.WebViewManager
 import com.ee.browser.data.db.EeDatabase
 import com.ee.browser.data.preferences.BrowserSettings
@@ -72,6 +82,7 @@ import com.ee.browser.feature.history.HistoryRepository
 import com.ee.browser.feature.night.NightModeController
 import com.ee.browser.feature.privacy.BrowsingDataCleaner
 import com.ee.browser.feature.privacy.PrivacySessionManager
+import com.ee.browser.feature.scan.BarcodeScanActivity
 import com.ee.browser.feature.tabs.TabManager
 import com.ee.browser.feature.ua.UaManager
 import com.ee.browser.feature.ua.UaMode
@@ -85,6 +96,8 @@ import com.ee.browser.ui.components.BrowserMenuAction
 import com.ee.browser.ui.components.BrowserMenuDrawer
 import com.ee.browser.ui.components.ErrorPage
 import com.ee.browser.ui.components.ExternalAppSheet
+import com.ee.browser.ui.components.HomeSearchFlyOverlay
+import com.ee.browser.ui.components.OmniboxSuggestPage
 import com.ee.browser.ui.components.SslDisplayState
 import com.ee.browser.ui.components.TabListItem
 import com.ee.browser.ui.components.TabSwitcherDrawer
@@ -94,9 +107,11 @@ import com.ee.browser.ui.theme.EeColor
 import com.ee.browser.ui.theme.EeStr
 import com.ee.browser.ui.theme.EeSpacing
 import com.ee.browser.ui.theme.EeTheme
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 
 private enum class OverlayPanel {
     None,
@@ -157,6 +172,17 @@ private fun BrowserScreenContent(
     var contextMenu by remember { mutableStateOf<WebContextMenu?>(null) }
     var isDefaultBrowser by remember { mutableStateOf(false) }
     var cacheSizeLabel by remember { mutableStateOf("…") }
+    var homeSearchBounds by remember { mutableStateOf(Rect.Zero) }
+    var topOmniboxBounds by remember { mutableStateOf(Rect.Zero) }
+    var searchFlyProgress by remember { mutableFloatStateOf(-1f) }
+    var isSearchFlying by remember { mutableStateOf(false) }
+    var pendingFilePathCallback by remember {
+        mutableStateOf<ValueCallback<Array<Uri>>?>(null)
+    }
+    var pendingCameraOutputUri by remember { mutableStateOf<Uri?>(null) }
+    var pendingFileChooserParams by remember {
+        mutableStateOf<WebChromeClient.FileChooserParams?>(null)
+    }
 
     val db = remember { EeDatabase.get(context) }
     val bookmarkRepository = remember { BookmarkRepository(db.bookmarkDao()) }
@@ -222,6 +248,48 @@ private fun BrowserScreenContent(
         refreshDefaultBrowserState()
     }
 
+    fun cancelPendingFileChooser() {
+        pendingFilePathCallback?.onReceiveValue(null)
+        pendingFilePathCallback = null
+        pendingCameraOutputUri = null
+        pendingFileChooserParams = null
+    }
+
+    val fileChooserLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult(),
+    ) { result ->
+        val callback = pendingFilePathCallback
+        val cameraUri = pendingCameraOutputUri
+        pendingFilePathCallback = null
+        pendingCameraOutputUri = null
+        pendingFileChooserParams = null
+        if (callback == null) return@rememberLauncherForActivityResult
+        val uris = WebFileUploadHelper.parseResult(result.resultCode, result.data, cameraUri)
+        callback.onReceiveValue(uris)
+    }
+
+    fun launchPendingFileChooser() {
+        val callback = pendingFilePathCallback ?: return
+        val params = pendingFileChooserParams ?: run {
+            cancelPendingFileChooser()
+            return
+        }
+        val (chooser, cameraUri) = WebFileUploadHelper.buildChooserIntent(context, params)
+        pendingCameraOutputUri = cameraUri
+        runCatching {
+            fileChooserLauncher.launch(chooser)
+        }.onFailure {
+            cancelPendingFileChooser()
+        }
+    }
+
+    val cameraPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) {
+        // Launch chooser whether granted or not; camera option only appears if permitted.
+        launchPendingFileChooser()
+    }
+
     fun requestDefaultBrowser() {
         refreshDefaultBrowserState()
         if (isDefaultBrowser) {
@@ -248,15 +316,45 @@ private fun BrowserScreenContent(
             }
     }
 
+    val latestSettings = rememberUpdatedState(settings)
+    val exitClearGate = remember { AtomicBoolean(false) }
+
+    /**
+     * Best-effort synchronous clear while finishing. Kill-from-recents may still
+     * interrupt this; [BrowserSettingsStore.markPendingClearOnExit] + next-launch
+     * consume is the reliable path.
+     */
+    fun performClearOnExitIfNeeded() {
+        if (!exitClearGate.compareAndSet(false, true)) return
+        val s = latestSettings.value
+        if (!s.hasClearOnExit) return
+        runBlocking {
+            runCatching {
+                browsingDataCleaner.clearSelected(
+                    history = s.clearOnExitHistory,
+                    cache = s.clearOnExitCache,
+                    passwords = s.clearOnExitPasswords,
+                    cookies = s.clearOnExitCookies,
+                )
+                if (s.clearOnExitTabs) {
+                    tabSnapshotStore.clear()
+                }
+            }
+        }
+    }
+
     suspend fun exitApp() {
-        tabSnapshotStore.save(tabManager.snapshotSession())
-        if (settings.hasClearOnExit) {
-            browsingDataCleaner.clearSelected(
-                history = settings.clearOnExitHistory,
-                cache = settings.clearOnExitCache,
-                passwords = settings.clearOnExitPasswords,
-                cookies = settings.clearOnExitCookies,
-            )
+        val s = latestSettings.value
+        if (s.hasClearOnExit) {
+            settingsStore.markPendingClearOnExit()
+            if (s.clearOnExitTabs) {
+                tabSnapshotStore.clear()
+            } else {
+                tabSnapshotStore.save(tabManager.snapshotSession())
+            }
+            performClearOnExitIfNeeded()
+        } else {
+            tabSnapshotStore.save(tabManager.snapshotSession())
         }
         activity?.finish()
     }
@@ -414,8 +512,45 @@ private fun BrowserScreenContent(
         webViewManager.onContextMenu = { menu ->
             contextMenu = menu
         }
+        webViewManager.onShowFileChooser = { callback, params ->
+            pendingFilePathCallback?.onReceiveValue(null)
+            pendingFilePathCallback = callback
+            pendingFileChooserParams = params
+            pendingCameraOutputUri = null
+
+            val wantsImage = params.acceptTypes
+                .orEmpty()
+                .filter { it.isNotBlank() }
+                .let { types ->
+                    types.isEmpty() ||
+                        types.any {
+                            it == "*/*" ||
+                                it.equals("image/*", ignoreCase = true) ||
+                                it.startsWith("image/", ignoreCase = true)
+                        }
+                } || params.isCaptureEnabled
+            val hasCamera = context.packageManager
+                .hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY)
+            val cameraGranted = ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.CAMERA,
+            ) == PackageManager.PERMISSION_GRANTED
+
+            if (wantsImage && hasCamera && !cameraGranted) {
+                cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+            } else {
+                launchPendingFileChooser()
+            }
+            true
+        }
         downloadCoordinator.refreshAll()
         adBlockEngine.ensureLoaded()
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            cancelPendingFileChooser()
+        }
     }
 
     val tabs by tabManager.tabs.collectAsState()
@@ -423,22 +558,29 @@ private fun BrowserScreenContent(
     val searchEngine = settings.searchEngine
     val shortcuts by bookmarkRepository.shortcuts.collectAsState(initial = emptyList())
 
-    // Only subscribe to heavy Room lists while their panels are open.
+    // Only subscribe to heavy Room lists while their panels / omnibox suggest are open.
     var bookmarks by remember { mutableStateOf(emptyList<com.ee.browser.data.db.entity.BookmarkEntity>()) }
     var history by remember { mutableStateOf(emptyList<com.ee.browser.data.db.entity.HistoryEntity>()) }
     var downloads by remember { mutableStateOf(emptyList<com.ee.browser.data.db.entity.DownloadEntity>()) }
 
-    LaunchedEffect(overlay) {
+    LaunchedEffect(overlay, isEditing) {
+        if (overlay == OverlayPanel.Settings) {
+            refreshCacheSize()
+        }
         when (overlay) {
+            OverlayPanel.Downloads -> {
+                downloadRepository.downloads.collect { downloads = it }
+            }
             OverlayPanel.Library -> {
                 launch { bookmarkRepository.bookmarks.collect { bookmarks = it } }
                 launch { historyRepository.entries.collect { history = it } }
             }
-            OverlayPanel.Downloads -> {
-                downloadRepository.downloads.collect { downloads = it }
+            else -> {
+                if (isEditing) {
+                    launch { bookmarkRepository.bookmarks.collect { bookmarks = it } }
+                    launch { historyRepository.entries.collect { history = it } }
+                }
             }
-            OverlayPanel.Settings -> refreshCacheSize()
-            else -> Unit
         }
     }
 
@@ -475,6 +617,23 @@ private fun BrowserScreenContent(
     }
 
     LaunchedEffect(Unit) {
+        // Deferred clear for kill-from-recents: run before restoring tabs so history
+        // cleanup cannot fight session restore / re-recording.
+        val bootSettings = settingsStore.settings.first()
+        if (settingsStore.consumePendingClearOnExit() && bootSettings.hasClearOnExit) {
+            runCatching {
+                browsingDataCleaner.clearSelected(
+                    history = bootSettings.clearOnExitHistory,
+                    cache = bootSettings.clearOnExitCache,
+                    passwords = bootSettings.clearOnExitPasswords,
+                    cookies = bootSettings.clearOnExitCookies,
+                )
+            }
+            if (bootSettings.clearOnExitTabs) {
+                tabSnapshotStore.clear()
+            }
+        }
+
         val session = tabSnapshotStore.session.first()
         if (session.tabs.isNotEmpty()) {
             tabManager.replaceAll(session)
@@ -545,18 +704,43 @@ private fun BrowserScreenContent(
                 Lifecycle.Event.ON_PAUSE -> {
                     webViewManager.onHostPaused()
                     if (tabsReady) {
+                        // Always snapshot while alive; if history clear-on-exit runs
+                        // (finish or next-launch consume), tabs are cleared there.
                         scope.launch { tabSnapshotStore.save(tabManager.snapshotSession()) }
                     }
                 }
                 Lifecycle.Event.ON_RESUME -> {
                     webViewManager.onHostResumed()
                     refreshDefaultBrowserState()
+                    // Only cancel after startup consumed (or skipped) pending clear.
+                    // First ON_RESUME races ahead of LaunchedEffect otherwise.
+                    if (tabsReady) {
+                        scope.launch { settingsStore.clearPendingClearOnExit() }
+                    }
+                }
+                Lifecycle.Event.ON_STOP -> {
+                    val s = latestSettings.value
+                    if (s.hasClearOnExit) {
+                        // Survives process death; cleared on next ON_RESUME if user comes back.
+                        scope.launch { settingsStore.markPendingClearOnExit() }
+                    }
+                    if (activity?.isFinishing == true) {
+                        performClearOnExitIfNeeded()
+                    }
+                }
+                Lifecycle.Event.ON_DESTROY -> {
+                    if (activity?.isFinishing == true) {
+                        performClearOnExitIfNeeded()
+                    }
                 }
                 else -> Unit
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
+            if (activity?.isFinishing == true) {
+                performClearOnExitIfNeeded()
+            }
             lifecycleOwner.lifecycle.removeObserver(observer)
             webViewManager.destroyAll()
         }
@@ -589,6 +773,49 @@ private fun BrowserScreenContent(
         isEditing = false
         showTabs = false
         overlay = OverlayPanel.None
+    }
+
+    val barcodeScanLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult(),
+    ) { result ->
+        if (result.resultCode != Activity.RESULT_OK) return@rememberLauncherForActivityResult
+        val payload = result.data
+            ?.getStringExtra(BarcodeScanActivity.EXTRA_RESULT)
+            ?.trim()
+            .orEmpty()
+        if (payload.isNotEmpty()) {
+            navigate(payload)
+        }
+    }
+
+    val scanCameraPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        if (granted) {
+            runCatching {
+                barcodeScanLauncher.launch(BarcodeScanActivity.createIntent(context))
+            }.onFailure {
+                Toast.makeText(context, EeStr.value.scanUnavailable, Toast.LENGTH_SHORT).show()
+            }
+        } else {
+            Toast.makeText(context, EeStr.value.cameraPermissionDenied, Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    fun openBarcodeScanner() {
+        val granted = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.CAMERA,
+        ) == PackageManager.PERMISSION_GRANTED
+        if (granted) {
+            runCatching {
+                barcodeScanLauncher.launch(BarcodeScanActivity.createIntent(context))
+            }.onFailure {
+                Toast.makeText(context, EeStr.value.scanUnavailable, Toast.LENGTH_SHORT).show()
+            }
+        } else {
+            scanCameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+        }
     }
 
     fun createTab(private: Boolean) {
@@ -715,6 +942,31 @@ private fun BrowserScreenContent(
         Toast.makeText(context, toast, Toast.LENGTH_SHORT).show()
     }
 
+    fun activateHomeSearch() {
+        if (isEditing || isSearchFlying) return
+        val canFly = homeSearchBounds.width > 0f && topOmniboxBounds.width > 0f
+        if (!canFly) {
+            isEditing = true
+            editText = ""
+            return
+        }
+        scope.launch {
+            isSearchFlying = true
+            searchFlyProgress = 0f
+            animate(
+                initialValue = 0f,
+                targetValue = 1f,
+                animationSpec = tween(durationMillis = 280, easing = FastOutSlowInEasing),
+            ) { value, _ ->
+                searchFlyProgress = value
+            }
+            searchFlyProgress = -1f
+            isSearchFlying = false
+            isEditing = true
+            editText = ""
+        }
+    }
+
     var lastBackPressAt by remember { mutableStateOf(0L) }
     var topBarCollapsePx by remember { mutableFloatStateOf(0f) }
     val density = LocalDensity.current
@@ -752,8 +1004,13 @@ private fun BrowserScreenContent(
         }
     }
 
-    Column(
+    Box(
         modifier = modifier
+            .fillMaxSize()
+            .background(EeColor.Background),
+    ) {
+    Column(
+        modifier = Modifier
             .fillMaxSize()
             .background(EeColor.Background),
     ) {
@@ -791,6 +1048,8 @@ private fun BrowserScreenContent(
                 onReload = { webViewManager.reload() },
                 onStopLoading = { webViewManager.stopLoading() },
                 onSearchEngineClick = { showSearchPicker = true },
+                onScanClick = { openBarcodeScanner() },
+                onOmniboxBoundsInWindow = { topOmniboxBounds = it },
             )
             HorizontalDivider(thickness = EeSpacing.ThinBorder, color = EeColor.Hairline)
         }
@@ -885,15 +1144,21 @@ private fun BrowserScreenContent(
                                 Toast.makeText(context, "已重命名", Toast.LENGTH_SHORT).show()
                             }
                         },
-                        onDeleteFile = { item ->
+                        onDelete = { item, deleteLocalFile ->
                             scope.launch {
-                                downloadCoordinator.deleteFileAndRecord(item)
-                                Toast.makeText(context, "已删除文件", Toast.LENGTH_SHORT).show()
+                                downloadCoordinator.delete(item, deleteLocalFile = deleteLocalFile)
+                                Toast.makeText(
+                                    context,
+                                    if (deleteLocalFile) "已删除记录与文件" else "已删除记录",
+                                    Toast.LENGTH_SHORT,
+                                ).show()
                             }
                         },
-                        onBatchDelete = { items ->
+                        onBatchDelete = { items, deleteLocalFile ->
                             scope.launch {
-                                items.forEach { downloadCoordinator.deleteFileAndRecord(it) }
+                                items.forEach {
+                                    downloadCoordinator.delete(it, deleteLocalFile = deleteLocalFile)
+                                }
                                 Toast.makeText(context, "已删除 ${items.size} 项", Toast.LENGTH_SHORT).show()
                             }
                         },
@@ -908,8 +1173,15 @@ private fun BrowserScreenContent(
                             )
                             Toast.makeText(context, "已开始下载", Toast.LENGTH_SHORT).show()
                         },
-                        onClear = {
-                            scope.launch { downloadRepository.clear() }
+                        onClear = { deleteLocalFiles ->
+                            scope.launch {
+                                downloadCoordinator.clearAll(deleteLocalFiles = deleteLocalFiles)
+                                Toast.makeText(
+                                    context,
+                                    if (deleteLocalFiles) "已清空记录与文件" else "已清空记录",
+                                    Toast.LENGTH_SHORT,
+                                ).show()
+                            }
                         },
                     )
                 }
@@ -965,6 +1237,9 @@ private fun BrowserScreenContent(
                         onClearOnExitHistory = { enabled ->
                             scope.launch { settingsStore.setClearOnExitHistory(enabled) }
                         },
+                        onClearOnExitTabs = { enabled ->
+                            scope.launch { settingsStore.setClearOnExitTabs(enabled) }
+                        },
                         onClearOnExitCache = { enabled ->
                             scope.launch { settingsStore.setClearOnExitCache(enabled) }
                         },
@@ -979,6 +1254,32 @@ private fun BrowserScreenContent(
                 }
                 OverlayPanel.None -> {
                     when {
+                        isEditing || isSearchFlying -> {
+                            if (isEditing) {
+                                OmniboxSuggestPage(
+                                    query = editText,
+                                    bookmarks = bookmarks,
+                                    history = history,
+                                    searchEngineLabel = searchEngine.label,
+                                    onSuggestionClick = { item ->
+                                        navigate(item.url)
+                                    },
+                                )
+                            } else if (currentState.isHome) {
+                                // Keep home under the fly animation so layout stays stable.
+                                HomePage(
+                                    shortcuts = homeShortcuts,
+                                    onActivateSearch = { activateHomeSearch() },
+                                    searchFieldAlpha = (1f - searchFlyProgress).coerceIn(0f, 1f),
+                                    searchFieldEnabled = false,
+                                    onSearchFieldBoundsInWindow = { homeSearchBounds = it },
+                                    onShortcutClick = { navigate(it.url) },
+                                    onShortcutEdit = { _, _, _ -> },
+                                    onShortcutDelete = { },
+                                    onShortcutReorder = { },
+                                )
+                            }
+                        }
                         currentState.errorMessage != null -> {
                             ErrorPage(
                                 message = currentState.errorMessage.orEmpty(),
@@ -997,7 +1298,10 @@ private fun BrowserScreenContent(
                         currentState.isHome -> {
                             HomePage(
                                 shortcuts = homeShortcuts,
-                                onSubmitSearch = { navigate(it) },
+                                onActivateSearch = { activateHomeSearch() },
+                                searchFieldAlpha = 1f,
+                                searchFieldEnabled = !isSearchFlying,
+                                onSearchFieldBoundsInWindow = { homeSearchBounds = it },
                                 onShortcutClick = { navigate(it.url) },
                                 onShortcutEdit = { item, title, url ->
                                     val id = item.id.toLongOrNull() ?: return@HomePage
@@ -1062,7 +1366,12 @@ private fun BrowserScreenContent(
                                 .background(EeColor.SurfaceContainerLowest),
                         ) {
                             AddressBar(
-                                title = currentState.title.ifBlank { currentState.url },
+                                title = when {
+                                    currentState.errorMessage != null ->
+                                        EeStr.value.pageLoadFailedTitle
+                                    currentState.title.isNotBlank() -> currentState.title
+                                    else -> currentState.url
+                                },
                                 url = currentState.url,
                                 isEditing = isEditing,
                                 editText = editText,
@@ -1280,6 +1589,15 @@ private fun BrowserScreenContent(
                         },
                     )
                 },
+            )
+        }
+    }
+
+        if (searchFlyProgress >= 0f) {
+            HomeSearchFlyOverlay(
+                progress = searchFlyProgress,
+                start = homeSearchBounds,
+                end = topOmniboxBounds,
             )
         }
     }

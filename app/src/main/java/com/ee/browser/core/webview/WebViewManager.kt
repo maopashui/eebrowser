@@ -9,6 +9,7 @@ import android.os.Message
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.CookieManager
+import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebSettings
 import android.webkit.WebView
@@ -18,6 +19,7 @@ import com.ee.browser.core.security.SslState
 import com.ee.browser.feature.adblock.AdBlockEngine
 import com.ee.browser.feature.night.NightModeController
 import com.ee.browser.feature.ua.UaManager
+import com.ee.browser.ui.theme.EeStr
 
 /**
  * Owns WebView instances (one per tab). UI talks through [BrowserController]
@@ -52,6 +54,11 @@ class WebViewManager(
      * Back dismisses Home and reveals that same page (no WebView.goBack()).
      */
     private val homeOverlayReturn = mutableMapOf<String, Boolean>()
+    /**
+     * After a main-frame error we load about:blank to scrub Chromium's error document.
+     * Ignore the resulting navigation callbacks so they don't clear [TabWebState.errorMessage].
+     */
+    private val suppressBlankAfterError = mutableSetOf<String>()
 
     @Volatile
     var activeTabId: String? = null
@@ -77,6 +84,17 @@ class WebViewManager(
 
     /** Invoked when the user long-presses an image or hyperlink in the page. */
     var onContextMenu: ((WebContextMenu) -> Unit)? = null
+
+    /**
+     * Invoked for `<input type="file">`. Return true if the host will deliver a result
+     * (or cancellation) to [ValueCallback]; false to let WebView use the default (none).
+     */
+    var onShowFileChooser: (
+        (
+            filePathCallback: ValueCallback<Array<Uri>>,
+            fileChooserParams: WebChromeClient.FileChooserParams,
+        ) -> Boolean
+    )? = null
 
     fun getState(tabId: String): TabWebState =
         states[tabId] ?: TabWebState(tabId = tabId)
@@ -167,6 +185,8 @@ class WebViewManager(
             settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
             // Allow custom/async JS players to call video.play() after tapping overlay controls.
             settings.mediaPlaybackRequiresUserGesture = false
+            settings.allowContentAccess = true
+            settings.allowFileAccess = true
 
             CookieManager.getInstance().setAcceptThirdPartyCookies(this, !isPrivate)
 
@@ -192,6 +212,9 @@ class WebViewManager(
                 },
                 onExitFullscreen = {
                     onExitFullscreen?.invoke()
+                },
+                onShowFileChooser = { callback, params ->
+                    onShowFileChooser?.invoke(callback, params) == true
                 },
             )
             setDownloadListener { url, userAgent, contentDisposition, mimeType, contentLength ->
@@ -273,6 +296,7 @@ class WebViewManager(
         homeMarkers.remove(tabId)
         activeHomeMarker.remove(tabId)
         homeOverlayReturn.remove(tabId)
+        suppressBlankAfterError.remove(tabId)
         val wasPrivate = states[tabId]?.isPrivate == true
         states.remove(tabId)
         useDesktopUaByTab.remove(tabId)
@@ -301,12 +325,14 @@ class WebViewManager(
         val target = UrlRouter.resolve(url, searchEngineUrl)
         if (target.isEmpty()) return
         val wasHome = states[tabId]?.isHome == true
+        val recoveringFromError = !states[tabId]?.errorMessage.isNullOrBlank()
         val webView = obtainWebView(tabId, isPrivate)
         cancelPendingReveal(tabId, webView)
-        val shouldMask = wasHome || nightModeController.pageNightEnabled
+        suppressBlankAfterError.remove(tabId)
+        val shouldMask = wasHome || nightModeController.pageNightEnabled || recoveringFromError
         if (shouldMask) {
             // Physically hide WebView before it re-attaches / commits so Chromium never blits
-            // a stale previous-page frame or a white flash in night mode while loading.
+            // a stale previous-page / error-document frame while loading.
             hiddenOldUrls[tabId] = webView.url.orEmpty()
             if (wasHome) {
                 val currentIdx = webView.copyBackForwardList().currentIndex
@@ -328,7 +354,7 @@ class WebViewManager(
                 isHome = false,
                 errorMessage = null,
                 url = target,
-                title = if (wasHome) "" else it.title,
+                title = if (wasHome || recoveringFromError) target else it.title,
                 isLoading = true,
                 progress = 0f,
                 awaitingFirstPaint = shouldMask,
@@ -448,8 +474,25 @@ class WebViewManager(
     override fun reload() {
         val tabId = activeTabId ?: return
         val webView = webViews[tabId] ?: return
-        revealWebViewNow(tabId)
-        updateState(tabId) { it.copy(errorMessage = null, isLoading = true) }
+        val recoveringFromError = !states[tabId]?.errorMessage.isNullOrBlank()
+        suppressBlankAfterError.remove(tabId)
+        cancelPendingReveal(tabId, webView)
+        if (recoveringFromError || nightModeController.pageNightEnabled) {
+            hiddenOldUrls[tabId] = webView.url.orEmpty()
+            webView.visibility = View.INVISIBLE
+            updateState(tabId) {
+                it.copy(
+                    errorMessage = null,
+                    isLoading = true,
+                    progress = 0f,
+                    awaitingFirstPaint = true,
+                    title = if (recoveringFromError) it.url else it.title,
+                )
+            }
+        } else {
+            revealWebViewNow(tabId)
+            updateState(tabId) { it.copy(errorMessage = null, isLoading = true) }
+        }
         webView.reload()
     }
 
@@ -531,11 +574,34 @@ class WebViewManager(
         // Ignore stale async WebView callbacks (e.g. PageFinished after stopLoading())
         // once the tab has explicitly navigated back to Home.
         if (states[event.tabId]?.isHome == true) return
+
+        val eventUrl = when (event) {
+            is WebViewEvent.PageStarted -> event.url
+            is WebViewEvent.PageCommitVisible -> event.url
+            is WebViewEvent.PageFinished -> event.url
+            is WebViewEvent.Error -> event.url
+            else -> null
+        }
+        if (
+            eventUrl != null &&
+            isBlankNavigation(eventUrl) &&
+            event.tabId in suppressBlankAfterError
+        ) {
+            if (event is WebViewEvent.PageFinished || event is WebViewEvent.Error) {
+                suppressBlankAfterError.remove(event.tabId)
+            }
+            return
+        }
+
         when (event) {
             is WebViewEvent.PageStarted -> {
+                if (isBlankNavigation(event.url)) return
+                val previous = states[event.tabId]
+                val recoveringFromError = !previous?.errorMessage.isNullOrBlank()
                 val maskForNight = nightModeController.pageNightEnabled &&
-                    states[event.tabId]?.url != event.url
-                if (maskForNight) {
+                    previous?.url != event.url
+                val shouldMask = maskForNight || recoveringFromError || previous?.awaitingFirstPaint == true
+                if (shouldMask) {
                     webViews[event.tabId]?.let { view ->
                         cancelPendingReveal(event.tabId, view)
                         view.visibility = View.INVISIBLE
@@ -549,25 +615,66 @@ class WebViewManager(
                         sslState = event.sslState,
                         errorMessage = null,
                         isHome = false,
-                        awaitingFirstPaint = it.awaitingFirstPaint || maskForNight,
+                        awaitingFirstPaint = it.awaitingFirstPaint || shouldMask,
+                        title = when {
+                            recoveringFromError -> event.url
+                            ChromiumErrorTitles.isErrorDocumentTitle(it.title) -> event.url
+                            else -> it.title
+                        },
                     )
                 }
             }
             is WebViewEvent.PageCommitVisible -> {
+                if (isBlankNavigation(event.url)) return
+                if (!states[event.tabId]?.errorMessage.isNullOrBlank()) return
                 val oldUrl = hiddenOldUrls[event.tabId]
                 if (oldUrl == null || event.url != oldUrl) {
                     scheduleRevealWebView(event.tabId, delayMs = 80L)
                 }
             }
             is WebViewEvent.PageFinished -> {
+                if (isBlankNavigation(event.url)) return
+                val hasError = !states[event.tabId]?.errorMessage.isNullOrBlank()
+                val chromiumErrorTitle = ChromiumErrorTitles.isErrorDocumentTitle(event.title)
+                if (hasError || chromiumErrorTitle) {
+                    // Chromium finished its error document (or history restored it) —
+                    // keep Compose ErrorPage; never reveal the native page / English title.
+                    webViews[event.tabId]?.let { view ->
+                        cancelPendingReveal(event.tabId, view)
+                        view.visibility = View.INVISIBLE
+                        if (!hasError) {
+                            suppressBlankAfterError.add(event.tabId)
+                            runCatching {
+                                view.stopLoading()
+                                view.loadUrl("about:blank")
+                            }
+                        }
+                    }
+                    updateState(event.tabId) {
+                        it.copy(
+                            url = event.url.ifBlank { it.url },
+                            isLoading = false,
+                            progress = 1f,
+                            canGoBack = event.canGoBack,
+                            canGoForward = event.canGoForward,
+                            title = EeStr.value.pageLoadFailedTitle,
+                            errorMessage = it.errorMessage
+                                ?: EeStr.value.pageLoadFailedMessage,
+                            isHome = false,
+                            awaitingFirstPaint = true,
+                        )
+                    }
+                    return
+                }
                 val oldUrl = hiddenOldUrls[event.tabId]
                 if (oldUrl == null || event.url != oldUrl || event.url == states[event.tabId]?.url) {
                     scheduleRevealWebView(event.tabId, delayMs = 40L)
                 }
+                val safeTitle = sanitizePageTitle(event.title, event.url)
                 updateState(event.tabId) {
                     it.copy(
                         url = event.url,
-                        title = event.title.ifBlank { event.url },
+                        title = safeTitle,
                         isLoading = false,
                         progress = 1f,
                         canGoBack = event.canGoBack,
@@ -578,10 +685,21 @@ class WebViewManager(
                 }
             }
             is WebViewEvent.Progress -> updateState(event.tabId) {
-                it.copy(progress = event.progress, isLoading = event.isLoading)
+                if (!it.errorMessage.isNullOrBlank()) {
+                    it.copy(progress = event.progress)
+                } else {
+                    it.copy(progress = event.progress, isLoading = event.isLoading)
+                }
             }
             is WebViewEvent.TitleChanged -> updateState(event.tabId) {
-                if (event.title.isBlank()) it else it.copy(title = event.title)
+                when {
+                    event.title.isBlank() -> it
+                    !it.errorMessage.isNullOrBlank() -> it.copy(title = EeStr.value.pageLoadFailedTitle)
+                    ChromiumErrorTitles.isErrorDocumentTitle(event.title) -> {
+                        it.copy(title = it.url.ifBlank { EeStr.value.pageLoadFailedTitle })
+                    }
+                    else -> it.copy(title = event.title)
+                }
             }
             is WebViewEvent.NavigationCapability -> updateState(event.tabId) {
                 it.copy(canGoBack = event.canGoBack, canGoForward = event.canGoForward)
@@ -590,18 +708,43 @@ class WebViewManager(
                 it.copy(sslState = event.sslState)
             }
             is WebViewEvent.Error -> {
-                revealWebViewNow(event.tabId)
+                val webView = webViews[event.tabId]
+                if (webView != null) {
+                    cancelPendingReveal(event.tabId, webView)
+                    webView.visibility = View.INVISIBLE
+                    // Scrub Chromium's built-in error HTML so a later retry never flashes it.
+                    suppressBlankAfterError.add(event.tabId)
+                    runCatching {
+                        webView.stopLoading()
+                        webView.loadUrl("about:blank")
+                    }
+                }
+                val failUrl = event.url.ifBlank { states[event.tabId]?.url.orEmpty() }
                 updateState(event.tabId) {
                     it.copy(
                         isLoading = false,
                         errorMessage = event.message,
-                        url = event.url.ifBlank { it.url },
+                        url = failUrl,
+                        title = EeStr.value.pageLoadFailedTitle,
                         isHome = false,
-                        awaitingFirstPaint = false,
+                        awaitingFirstPaint = true,
+                        progress = 1f,
                     )
                 }
             }
         }
+    }
+
+    private fun isBlankNavigation(url: String): Boolean =
+        url.isBlank() || url == "about:blank" || url.startsWith("about:blank?")
+
+    private fun sanitizePageTitle(title: String, url: String): String {
+        val trimmed = title.trim()
+        if (trimmed.isEmpty()) return url
+        if (ChromiumErrorTitles.isErrorDocumentTitle(trimmed)) {
+            return url.ifBlank { EeStr.value.pageLoadFailedTitle }
+        }
+        return trimmed
     }
 
     private fun updateState(tabId: String, transform: (TabWebState) -> TabWebState) {
