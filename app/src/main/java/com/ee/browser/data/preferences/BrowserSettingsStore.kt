@@ -25,7 +25,14 @@ data class BrowserSettings(
     val adBlockEnabled: Boolean = true,
     val searchEngine: SearchEngine = SearchEngine.Bing,
     val language: AppLanguage = AppLanguage.Zh,
-)
+    val clearOnExitHistory: Boolean = false,
+    val clearOnExitCache: Boolean = false,
+    val clearOnExitPasswords: Boolean = false,
+    val clearOnExitCookies: Boolean = false,
+) {
+    val hasClearOnExit: Boolean
+        get() = clearOnExitHistory || clearOnExitCache || clearOnExitPasswords || clearOnExitCookies
+}
 
 class BrowserSettingsStore(
     private val context: Context,
@@ -37,6 +44,10 @@ class BrowserSettingsStore(
     private val adBlockKey = booleanPreferencesKey("adblock_enabled")
     private val searchEngineKey = stringPreferencesKey("search_engine_id")
     private val languageKey = stringPreferencesKey("app_language")
+    private val clearOnExitHistoryKey = booleanPreferencesKey("clear_on_exit_history")
+    private val clearOnExitCacheKey = booleanPreferencesKey("clear_on_exit_cache")
+    private val clearOnExitPasswordsKey = booleanPreferencesKey("clear_on_exit_passwords")
+    private val clearOnExitCookiesKey = booleanPreferencesKey("clear_on_exit_cookies")
 
     val settings: Flow<BrowserSettings> = context.browserSettingsStore.data.map { prefs ->
         BrowserSettings(
@@ -47,6 +58,10 @@ class BrowserSettingsStore(
             adBlockEnabled = prefs[adBlockKey] ?: true,
             searchEngine = SearchEngine.fromId(prefs[searchEngineKey].orEmpty()),
             language = AppLanguage.fromId(prefs[languageKey]),
+            clearOnExitHistory = prefs[clearOnExitHistoryKey] ?: false,
+            clearOnExitCache = prefs[clearOnExitCacheKey] ?: false,
+            clearOnExitPasswords = prefs[clearOnExitPasswordsKey] ?: false,
+            clearOnExitCookies = prefs[clearOnExitCookiesKey] ?: false,
         )
     }
 
@@ -76,6 +91,22 @@ class BrowserSettingsStore(
 
     suspend fun setLanguage(language: AppLanguage) {
         context.browserSettingsStore.edit { it[languageKey] = language.id }
+    }
+
+    suspend fun setClearOnExitHistory(enabled: Boolean) {
+        context.browserSettingsStore.edit { it[clearOnExitHistoryKey] = enabled }
+    }
+
+    suspend fun setClearOnExitCache(enabled: Boolean) {
+        context.browserSettingsStore.edit { it[clearOnExitCacheKey] = enabled }
+    }
+
+    suspend fun setClearOnExitPasswords(enabled: Boolean) {
+        context.browserSettingsStore.edit { it[clearOnExitPasswordsKey] = enabled }
+    }
+
+    suspend fun setClearOnExitCookies(enabled: Boolean) {
+        context.browserSettingsStore.edit { it[clearOnExitCookiesKey] = enabled }
     }
 
     suspend fun toggleUiNightMode(current: Boolean) = setUiNightMode(!current)

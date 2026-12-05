@@ -3,6 +3,9 @@ package com.ee.browser.core.webview
 import android.annotation.SuppressLint
 import android.content.Context
 import android.net.Uri
+import android.os.Handler
+import android.os.Looper
+import android.os.Message
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.CookieManager
@@ -71,6 +74,9 @@ class WebViewManager(
 
     /** Invoked when a non-http(s) external scheme (e.g. tg://, intent://, mailto:) is tapped. */
     var onExternalUri: ((Uri) -> Unit)? = null
+
+    /** Invoked when the user long-presses an image or hyperlink in the page. */
+    var onContextMenu: ((WebContextMenu) -> Unit)? = null
 
     fun getState(tabId: String): TabWebState =
         states[tabId] ?: TabWebState(tabId = tabId)
@@ -197,9 +203,65 @@ class WebViewManager(
                     contentLength,
                 )
             }
+            setOnLongClickListener { view ->
+                handleLongClick(view as WebView)
+            }
+            isLongClickable = true
         }
         webViews[tabId] = webView
         return webView
+    }
+
+    private fun handleLongClick(webView: WebView): Boolean {
+        val result = webView.hitTestResult
+        val extra = result.extra?.trim().orEmpty()
+        return when (result.type) {
+            WebView.HitTestResult.IMAGE_TYPE -> {
+                if (extra.isBlank()) return false
+                onContextMenu?.invoke(WebContextMenu.Image(imageUrl = extra))
+                true
+            }
+            WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE -> {
+                if (extra.isBlank()) return false
+                val href = requestFocusNode(webView)
+                onContextMenu?.invoke(
+                    WebContextMenu.Image(
+                        imageUrl = extra,
+                        linkUrl = href.url?.takeIf { it.isNotBlank() && it != extra },
+                    ),
+                )
+                true
+            }
+            WebView.HitTestResult.SRC_ANCHOR_TYPE -> {
+                val href = requestFocusNode(webView)
+                val url = href.url?.takeIf { it.isNotBlank() } ?: extra.takeIf { it.isNotBlank() }
+                if (url.isNullOrBlank()) return false
+                val text = href.title?.trim().orEmpty().ifBlank { url }
+                onContextMenu?.invoke(WebContextMenu.Link(url = url, text = text))
+                true
+            }
+            else -> false
+        }
+    }
+
+    private data class FocusNodeHref(
+        val url: String?,
+        val title: String?,
+        val src: String?,
+    )
+
+    private fun requestFocusNode(webView: WebView): FocusNodeHref {
+        val handler = Handler(Looper.getMainLooper())
+        val message = Message.obtain(handler)
+        return runCatching {
+            webView.requestFocusNodeHref(message)
+            val data = message.data
+            FocusNodeHref(
+                url = data.getString("url"),
+                title = data.getString("title"),
+                src = data.getString("src"),
+            )
+        }.getOrElse { FocusNodeHref(null, null, null) }
     }
 
     fun destroyTab(tabId: String) {

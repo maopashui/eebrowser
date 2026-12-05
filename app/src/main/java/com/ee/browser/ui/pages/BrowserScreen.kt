@@ -1,18 +1,23 @@
 package com.ee.browser.ui.pages
 
 import android.app.Activity
+import android.app.role.RoleManager
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.net.Uri
+import android.os.Build
+import android.provider.Settings
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.WebChromeClient
 import android.widget.FrameLayout
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -52,6 +57,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.ee.browser.core.security.SslState
 import com.ee.browser.core.webview.TabWebState
+import com.ee.browser.core.webview.WebContextMenu
 import com.ee.browser.core.webview.WebViewManager
 import com.ee.browser.data.db.EeDatabase
 import com.ee.browser.data.preferences.BrowserSettings
@@ -64,6 +70,7 @@ import com.ee.browser.feature.download.DownloadCoordinator
 import com.ee.browser.feature.download.DownloadRepository
 import com.ee.browser.feature.history.HistoryRepository
 import com.ee.browser.feature.night.NightModeController
+import com.ee.browser.feature.privacy.BrowsingDataCleaner
 import com.ee.browser.feature.privacy.PrivacySessionManager
 import com.ee.browser.feature.tabs.TabManager
 import com.ee.browser.feature.ua.UaManager
@@ -81,6 +88,7 @@ import com.ee.browser.ui.components.ExternalAppSheet
 import com.ee.browser.ui.components.SslDisplayState
 import com.ee.browser.ui.components.TabListItem
 import com.ee.browser.ui.components.TabSwitcherDrawer
+import com.ee.browser.ui.components.WebContextMenuSheet
 import com.ee.browser.ui.components.WebViewHost
 import com.ee.browser.ui.theme.EeColor
 import com.ee.browser.ui.theme.EeStr
@@ -103,6 +111,8 @@ private const val HISTORY_RECORD_DEBOUNCE_MS = 350L
 @Composable
 fun BrowserScreen(
     modifier: Modifier = Modifier,
+    externalUrl: String? = null,
+    onExternalUrlConsumed: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val settingsStore = remember { BrowserSettingsStore(context) }
@@ -116,6 +126,8 @@ fun BrowserScreen(
             modifier = modifier,
             settings = settings,
             settingsStore = settingsStore,
+            externalUrl = externalUrl,
+            onExternalUrlConsumed = onExternalUrlConsumed,
         )
     }
 }
@@ -125,6 +137,8 @@ private fun BrowserScreenContent(
     modifier: Modifier,
     settings: BrowserSettings,
     settingsStore: BrowserSettingsStore,
+    externalUrl: String?,
+    onExternalUrlConsumed: () -> Unit,
 ) {
     val context = LocalContext.current
     val activity = context as? Activity
@@ -140,6 +154,9 @@ private fun BrowserScreenContent(
     var libraryTab by remember { mutableStateOf(LibraryTab.Bookmarks) }
     var showSearchPicker by remember { mutableStateOf(false) }
     var pendingDownload by remember { mutableStateOf<PendingDownload?>(null) }
+    var contextMenu by remember { mutableStateOf<WebContextMenu?>(null) }
+    var isDefaultBrowser by remember { mutableStateOf(false) }
+    var cacheSizeLabel by remember { mutableStateOf("…") }
 
     val db = remember { EeDatabase.get(context) }
     val bookmarkRepository = remember { BookmarkRepository(db.bookmarkDao()) }
@@ -186,6 +203,75 @@ private fun BrowserScreenContent(
         )
     }
     val privacySessionManager = remember { PrivacySessionManager(webViewManager) }
+    val browsingDataCleaner = remember {
+        BrowsingDataCleaner(context, webViewManager, historyRepository)
+    }
+
+    fun refreshDefaultBrowserState() {
+        isDefaultBrowser = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val roleManager = context.getSystemService(RoleManager::class.java)
+            roleManager?.isRoleHeld(RoleManager.ROLE_BROWSER) == true
+        } else {
+            false
+        }
+    }
+
+    val defaultBrowserLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult(),
+    ) {
+        refreshDefaultBrowserState()
+    }
+
+    fun requestDefaultBrowser() {
+        refreshDefaultBrowserState()
+        if (isDefaultBrowser) {
+            Toast.makeText(context, EeStr.value.defaultBrowserAlready, Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val roleManager = context.getSystemService(RoleManager::class.java)
+            if (roleManager != null &&
+                roleManager.isRoleAvailable(RoleManager.ROLE_BROWSER) &&
+                !roleManager.isRoleHeld(RoleManager.ROLE_BROWSER)
+            ) {
+                defaultBrowserLauncher.launch(
+                    roleManager.createRequestRoleIntent(RoleManager.ROLE_BROWSER),
+                )
+                return
+            }
+        }
+        val settingsIntent = Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        runCatching { context.startActivity(settingsIntent) }
+            .onFailure {
+                Toast.makeText(context, EeStr.value.defaultBrowserOpenSettings, Toast.LENGTH_SHORT).show()
+            }
+    }
+
+    suspend fun exitApp() {
+        tabSnapshotStore.save(tabManager.snapshotSession())
+        if (settings.hasClearOnExit) {
+            browsingDataCleaner.clearSelected(
+                history = settings.clearOnExitHistory,
+                cache = settings.clearOnExitCache,
+                passwords = settings.clearOnExitPasswords,
+                cookies = settings.clearOnExitCookies,
+            )
+        }
+        activity?.finish()
+    }
+
+    fun refreshCacheSize() {
+        scope.launch {
+            val bytes = browsingDataCleaner.measureCacheBytes()
+            cacheSizeLabel = browsingDataCleaner.formatCacheSize(bytes)
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        refreshDefaultBrowserState()
+        refreshCacheSize()
+    }
 
     LaunchedEffect(settings.pageNightMode) {
         nightModeController.pageNightEnabled = settings.pageNightMode
@@ -325,6 +411,9 @@ private fun BrowserScreenContent(
                 suggestedFileName = downloadCoordinator.guessFileName(url, disposition, mime),
             )
         }
+        webViewManager.onContextMenu = { menu ->
+            contextMenu = menu
+        }
         downloadCoordinator.refreshAll()
         adBlockEngine.ensureLoaded()
     }
@@ -348,6 +437,7 @@ private fun BrowserScreenContent(
             OverlayPanel.Downloads -> {
                 downloadRepository.downloads.collect { downloads = it }
             }
+            OverlayPanel.Settings -> refreshCacheSize()
             else -> Unit
         }
     }
@@ -408,6 +498,21 @@ private fun BrowserScreenContent(
         tabsReady = true
     }
 
+    LaunchedEffect(externalUrl, tabsReady) {
+        val url = externalUrl?.trim().orEmpty()
+        if (!tabsReady || url.isBlank()) return@LaunchedEffect
+        onExternalUrlConsumed()
+        val tab = tabManager.activeTab
+        if (tab != null) {
+            webViewManager.ensureTab(tab.id, tab.isPrivate)
+            webViewManager.setActiveTab(tab.id)
+            webViewManager.loadUrl(url, settings.searchEngine.queryTemplate)
+        }
+        isEditing = false
+        showTabs = false
+        overlay = OverlayPanel.None
+    }
+
     // Debounce session persistence — title ticks should not hammer DataStore.
     LaunchedEffect(tabs, selectedTabId, tabsReady) {
         if (!tabsReady) return@LaunchedEffect
@@ -443,7 +548,10 @@ private fun BrowserScreenContent(
                         scope.launch { tabSnapshotStore.save(tabManager.snapshotSession()) }
                     }
                 }
-                Lifecycle.Event.ON_RESUME -> webViewManager.onHostResumed()
+                Lifecycle.Event.ON_RESUME -> {
+                    webViewManager.onHostResumed()
+                    refreshDefaultBrowserState()
+                }
                 else -> Unit
             }
         }
@@ -562,26 +670,30 @@ private fun BrowserScreenContent(
         }
     }
 
-    fun shareCurrent() {
-        val url = currentState.url.trim()
-        if (url.isBlank()) {
+    fun shareText(url: String, title: String = "") {
+        val cleanUrl = url.trim()
+        if (cleanUrl.isBlank()) {
             Toast.makeText(context, EeStr.value.cannotShare, Toast.LENGTH_SHORT).show()
             return
         }
-        val title = currentState.title.trim()
-        val shareText = if (title.isNotBlank() && title != url) "$title\n$url" else url
+        val cleanTitle = title.trim()
+        val shareBody = if (cleanTitle.isNotBlank() && cleanTitle != cleanUrl) {
+            "$cleanTitle\n$cleanUrl"
+        } else {
+            cleanUrl
+        }
         val send = Intent(Intent.ACTION_SEND).apply {
             type = "text/plain"
             addCategory(Intent.CATEGORY_DEFAULT)
-            putExtra(Intent.EXTRA_TEXT, shareText)
-            if (title.isNotBlank()) {
-                putExtra(Intent.EXTRA_SUBJECT, title)
+            putExtra(Intent.EXTRA_TEXT, shareBody)
+            if (cleanTitle.isNotBlank()) {
+                putExtra(Intent.EXTRA_SUBJECT, cleanTitle)
             }
-            clipData = ClipData.newPlainText(title.ifBlank { url }, shareText)
+            clipData = ClipData.newPlainText(cleanTitle.ifBlank { cleanUrl }, shareBody)
         }
         val chooser = Intent.createChooser(send, EeStr.value.share).apply {
-            if (title.isNotBlank()) {
-                putExtra(Intent.EXTRA_TITLE, title)
+            if (cleanTitle.isNotBlank()) {
+                putExtra(Intent.EXTRA_TITLE, cleanTitle)
             }
         }
         val hostActivity = context as? Activity
@@ -591,6 +703,16 @@ private fun BrowserScreenContent(
             chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             context.startActivity(chooser)
         }
+    }
+
+    fun shareCurrent() {
+        shareText(currentState.url, currentState.title)
+    }
+
+    fun copyToClipboard(label: String, value: String, toast: String) {
+        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        cm.setPrimaryClip(ClipData.newPlainText(label, value))
+        Toast.makeText(context, toast, Toast.LENGTH_SHORT).show()
     }
 
     var lastBackPressAt by remember { mutableStateOf(0L) }
@@ -607,6 +729,7 @@ private fun BrowserScreenContent(
     BackHandler {
         when {
             fullscreenView != null -> exitFullscreen()
+            contextMenu != null -> contextMenu = null
             pendingExternalUri != null -> pendingExternalUri = null
             pendingDownload != null -> pendingDownload = null
             showSearchPicker -> showSearchPicker = false
@@ -620,7 +743,7 @@ private fun BrowserScreenContent(
             else -> {
                 val now = System.currentTimeMillis()
                 if (now - lastBackPressAt <= 2000L) {
-                    (context as? Activity)?.finish()
+                    scope.launch { exitApp() }
                 } else {
                     lastBackPressAt = now
                     Toast.makeText(context, EeStr.value.pressAgainToExit, Toast.LENGTH_SHORT).show()
@@ -714,9 +837,25 @@ private fun BrowserScreenContent(
                         onOpen = { item ->
                             val ok = downloadCoordinator.openFile(context, item)
                             if (!ok) {
-                                Toast.makeText(context, "文件不存在或无可用应用打开", Toast.LENGTH_SHORT).show()
+                                Toast.makeText(context, EeStr.value.cannotOpenFile, Toast.LENGTH_SHORT).show()
                             }
                         },
+                        onInstallApk = { item ->
+                            val ok = downloadCoordinator.installApk(context, item)
+                            if (!ok) {
+                                Toast.makeText(context, EeStr.value.cannotOpenFile, Toast.LENGTH_SHORT).show()
+                            } else if (
+                                Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+                                !context.packageManager.canRequestPackageInstalls()
+                            ) {
+                                Toast.makeText(
+                                    context,
+                                    EeStr.value.apkInstallNeedPermission,
+                                    Toast.LENGTH_LONG,
+                                ).show()
+                            }
+                        },
+                        isApk = { item -> downloadCoordinator.isApk(item) },
                         onCancel = { systemId -> downloadCoordinator.cancel(systemId) },
                         onRedownload = { item ->
                             downloadCoordinator.enqueue(
@@ -778,6 +917,8 @@ private fun BrowserScreenContent(
                     SettingsPanel(
                         settings = settings,
                         adRuleCount = adBlockEngine.ruleCount(),
+                        isDefaultBrowser = isDefaultBrowser,
+                        cacheSizeLabel = cacheSizeLabel,
                         onBack = { overlay = OverlayPanel.None },
                         onLanguage = { lang ->
                             scope.launch { settingsStore.setLanguage(lang) }
@@ -809,6 +950,31 @@ private fun BrowserScreenContent(
                                 Toast.LENGTH_SHORT,
                             ).show()
                         },
+                        onClearCache = {
+                            scope.launch {
+                                browsingDataCleaner.clearCache()
+                                refreshCacheSize()
+                                Toast.makeText(
+                                    context,
+                                    EeStr.value.clearCacheDone,
+                                    Toast.LENGTH_SHORT,
+                                ).show()
+                            }
+                        },
+                        onRefreshCacheSize = { refreshCacheSize() },
+                        onClearOnExitHistory = { enabled ->
+                            scope.launch { settingsStore.setClearOnExitHistory(enabled) }
+                        },
+                        onClearOnExitCache = { enabled ->
+                            scope.launch { settingsStore.setClearOnExitCache(enabled) }
+                        },
+                        onClearOnExitPasswords = { enabled ->
+                            scope.launch { settingsStore.setClearOnExitPasswords(enabled) }
+                        },
+                        onClearOnExitCookies = { enabled ->
+                            scope.launch { settingsStore.setClearOnExitCookies(enabled) }
+                        },
+                        onSetDefaultBrowser = { requestDefaultBrowser() },
                     )
                 }
                 OverlayPanel.None -> {
@@ -1011,6 +1177,35 @@ private fun BrowserScreenContent(
                         },
                         onDismiss = { pendingExternalUri = null },
                     )
+
+                    WebContextMenuSheet(
+                        visible = contextMenu != null,
+                        menu = contextMenu,
+                        onDismiss = { contextMenu = null },
+                        onCopyUrl = { url ->
+                            copyToClipboard("url", url, EeStr.value.urlCopied)
+                        },
+                        onCopyText = { text ->
+                            copyToClipboard("text", text, EeStr.value.textCopied)
+                        },
+                        onShareLink = { url, text ->
+                            shareText(url, text)
+                        },
+                        onDownload = { url ->
+                            pendingDownload = PendingDownload(
+                                url = url,
+                                userAgent = null,
+                                contentDisposition = null,
+                                mimeType = null,
+                                contentLength = -1L,
+                                suggestedFileName = downloadCoordinator.guessFileName(
+                                    url,
+                                    null,
+                                    null,
+                                ),
+                            )
+                        },
+                    )
                 }
             }
         }
@@ -1070,14 +1265,17 @@ private fun BrowserScreenContent(
                         },
                         onTabs = {
                             showMenu = false
+                            contextMenu = null
                             showTabs = !showTabs
                         },
                         onTabsLongClick = {
                             showMenu = false
+                            contextMenu = null
                             createTab(private = false)
                         },
                         onMenu = {
                             showTabs = false
+                            contextMenu = null
                             showMenu = true
                         },
                     )
@@ -1093,9 +1291,7 @@ private fun BrowserScreenContent(
                 if (url.length > 64 * 1024) {
                     Toast.makeText(context, "链接过长（内嵌数据），无法复制", Toast.LENGTH_SHORT).show()
                 } else {
-                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                    cm.setPrimaryClip(ClipData.newPlainText("download_url", url))
-                    Toast.makeText(context, "已复制链接", Toast.LENGTH_SHORT).show()
+                    copyToClipboard("download_url", url, EeStr.value.urlCopied)
                 }
             },
             onConfirm = { fileName ->
@@ -1108,7 +1304,7 @@ private fun BrowserScreenContent(
                     contentLength = pending.contentLength,
                     customFileName = fileName,
                 )
-                Toast.makeText(context, "已开始下载", Toast.LENGTH_SHORT).show()
+                Toast.makeText(context, EeStr.value.downloadStarted, Toast.LENGTH_SHORT).show()
             },
             onDismiss = { pendingDownload = null },
         )
@@ -1129,17 +1325,14 @@ private fun BrowserScreenContent(
 
     if (showExitConfirm) {
         BrowserDialog(
-            title = "退出 EE",
-            message = "确定要退出浏览器吗？",
-            confirmText = "退出",
-            dismissText = "取消",
+            title = EeStr.value.exitAppTitle,
+            message = EeStr.value.exitAppMessage,
+            confirmText = EeStr.value.exit,
+            dismissText = EeStr.value.cancel,
             confirmDestructive = true,
             onConfirm = {
                 showExitConfirm = false
-                scope.launch {
-                    tabSnapshotStore.save(tabManager.snapshotSession())
-                    activity?.finish()
-                }
+                scope.launch { exitApp() }
             },
             onDismiss = { showExitConfirm = false },
         )

@@ -7,6 +7,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
+import android.provider.Settings
 import android.util.Base64
 import android.webkit.CookieManager
 import android.webkit.MimeTypeMap
@@ -142,6 +143,47 @@ class DownloadCoordinator(
         }
         return runCatching {
             context.startActivity(Intent.createChooser(intent, entity.fileName))
+            true
+        }.getOrDefault(false)
+    }
+
+    fun isApk(entity: DownloadEntity): Boolean {
+        val name = entity.fileName.lowercase()
+        val mime = entity.mimeType.lowercase()
+        return name.endsWith(".apk") ||
+            mime == "application/vnd.android.package-archive" ||
+            mime == "application/apk"
+    }
+
+    /**
+     * Installs a completed APK. On Android 8+, may redirect the user to grant
+     * "install unknown apps" permission for this package first.
+     *
+     * @return true if an install intent (or permission settings) was launched.
+     */
+    fun installApk(context: Context, entity: DownloadEntity): Boolean {
+        if (!isApk(entity)) return openFile(context, entity)
+        val contentUri = resolveShareableUri(context, entity) ?: return false
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val canInstall = context.packageManager.canRequestPackageInstalls()
+            if (!canInstall) {
+                val settingsIntent = Intent(
+                    Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                    Uri.parse("package:${context.packageName}"),
+                ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                return runCatching {
+                    context.startActivity(settingsIntent)
+                    true
+                }.getOrDefault(false)
+            }
+        }
+        val intent = Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(contentUri, "application/vnd.android.package-archive")
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        return runCatching {
+            context.startActivity(intent)
             true
         }.getOrDefault(false)
     }

@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -18,6 +19,8 @@ import androidx.compose.ui.Modifier
 import com.ee.browser.BuildConfig
 import com.ee.browser.data.preferences.BrowserSettings
 import com.ee.browser.feature.ua.UaMode
+import com.ee.browser.ui.components.BrowserCheckRow
+import com.ee.browser.ui.components.BrowserDialog
 import com.ee.browser.ui.components.BrowserNavRow
 import com.ee.browser.ui.components.BrowserPanelScaffold
 import com.ee.browser.ui.components.BrowserRadioRow
@@ -34,6 +37,7 @@ private enum class SettingsPage {
     Language,
     UserAgent,
     AdBlock,
+    Privacy,
     About,
 }
 
@@ -41,12 +45,21 @@ private enum class SettingsPage {
 fun SettingsPanel(
     settings: BrowserSettings,
     adRuleCount: Int,
+    isDefaultBrowser: Boolean,
+    cacheSizeLabel: String,
     onBack: () -> Unit,
     onLanguage: (AppLanguage) -> Unit,
     onUaMode: (UaMode) -> Unit,
     onCustomUa: (String) -> Unit,
     onAdBlock: (Boolean) -> Unit,
     onReloadAdRules: () -> Unit,
+    onClearCache: () -> Unit,
+    onRefreshCacheSize: () -> Unit,
+    onClearOnExitHistory: (Boolean) -> Unit,
+    onClearOnExitCache: (Boolean) -> Unit,
+    onClearOnExitPasswords: (Boolean) -> Unit,
+    onClearOnExitCookies: (Boolean) -> Unit,
+    onSetDefaultBrowser: () -> Unit,
 ) {
     var page by remember { mutableStateOf(SettingsPage.Root) }
 
@@ -58,8 +71,11 @@ fun SettingsPanel(
         SettingsPage.Root -> SettingsRootList(
             settings = settings,
             adRuleCount = adRuleCount,
+            isDefaultBrowser = isDefaultBrowser,
+            cacheSizeLabel = cacheSizeLabel,
             onBack = onBack,
             onOpen = { page = it },
+            onSetDefaultBrowser = onSetDefaultBrowser,
         )
         SettingsPage.Language -> SettingsLanguageDetail(
             current = settings.language,
@@ -79,6 +95,17 @@ fun SettingsPanel(
             onAdBlock = onAdBlock,
             onReloadAdRules = onReloadAdRules,
         )
+        SettingsPage.Privacy -> SettingsPrivacyDetail(
+            settings = settings,
+            cacheSizeLabel = cacheSizeLabel,
+            onBack = { page = SettingsPage.Root },
+            onClearCache = onClearCache,
+            onRefreshCacheSize = onRefreshCacheSize,
+            onClearOnExitHistory = onClearOnExitHistory,
+            onClearOnExitCache = onClearOnExitCache,
+            onClearOnExitPasswords = onClearOnExitPasswords,
+            onClearOnExitCookies = onClearOnExitCookies,
+        )
         SettingsPage.About -> SettingsAboutDetail(
             onBack = { page = SettingsPage.Root },
         )
@@ -89,8 +116,11 @@ fun SettingsPanel(
 private fun SettingsRootList(
     settings: BrowserSettings,
     adRuleCount: Int,
+    isDefaultBrowser: Boolean,
+    cacheSizeLabel: String,
     onBack: () -> Unit,
     onOpen: (SettingsPage) -> Unit,
+    onSetDefaultBrowser: () -> Unit,
 ) {
     val str = LocalEeStrings.current
     BrowserPanelScaffold(title = str.settings, onBack = onBack, scrollable = true) {
@@ -118,6 +148,18 @@ private fun SettingsRootList(
                 str.adBlockDisabled
             },
             onClick = { onOpen(SettingsPage.AdBlock) },
+        )
+        HorizontalDivider(thickness = EeSpacing.Hairline, color = EeColor.Hairline)
+        BrowserNavRow(
+            title = str.privacyTitle,
+            summary = str.clearCacheSize(cacheSizeLabel),
+            onClick = { onOpen(SettingsPage.Privacy) },
+        )
+        HorizontalDivider(thickness = EeSpacing.Hairline, color = EeColor.Hairline)
+        BrowserNavRow(
+            title = str.defaultBrowserTitle,
+            summary = if (isDefaultBrowser) str.defaultBrowserAlready else str.defaultBrowserSummary,
+            onClick = onSetDefaultBrowser,
         )
         HorizontalDivider(thickness = EeSpacing.Hairline, color = EeColor.Hairline)
         BrowserNavRow(
@@ -240,6 +282,98 @@ private fun SettingsAdBlockDetail(
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun SettingsPrivacyDetail(
+    settings: BrowserSettings,
+    cacheSizeLabel: String,
+    onBack: () -> Unit,
+    onClearCache: () -> Unit,
+    onRefreshCacheSize: () -> Unit,
+    onClearOnExitHistory: (Boolean) -> Unit,
+    onClearOnExitCache: (Boolean) -> Unit,
+    onClearOnExitPasswords: (Boolean) -> Unit,
+    onClearOnExitCookies: (Boolean) -> Unit,
+) {
+    val str = LocalEeStrings.current
+    var confirmClearCache by remember { mutableStateOf(false) }
+
+    LaunchedEffect(Unit) {
+        onRefreshCacheSize()
+    }
+
+    BrowserPanelScaffold(title = str.privacyTitle, onBack = onBack, scrollable = true) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable { confirmClearCache = true }
+                .padding(horizontal = EeSpacing.Lg, vertical = EeSpacing.Md),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(text = str.clearCacheTitle, style = EeTypography.bodyMedium)
+                Text(
+                    text = str.clearCacheSize(cacheSizeLabel),
+                    style = EeTypography.bodySmall.copy(color = EeColor.TextMuted),
+                    modifier = Modifier.padding(top = EeSpacing.Xs),
+                )
+                Text(
+                    text = str.clearCacheMessage,
+                    style = EeTypography.bodySmall.copy(color = EeColor.TextMuted),
+                    modifier = Modifier.padding(top = EeSpacing.Xs),
+                )
+            }
+        }
+        HorizontalDivider(thickness = EeSpacing.Hairline, color = EeColor.Hairline)
+        Text(
+            text = str.clearOnExitTitle,
+            style = EeTypography.labelLarge.copy(color = EeColor.TextMuted),
+            modifier = Modifier.padding(
+                horizontal = EeSpacing.Lg,
+                vertical = EeSpacing.Md,
+            ),
+        )
+        Text(
+            text = str.clearOnExitSubtitle,
+            style = EeTypography.bodySmall.copy(color = EeColor.TextMuted),
+            modifier = Modifier.padding(horizontal = EeSpacing.Lg),
+        )
+        BrowserCheckRow(
+            title = str.clearOnExitHistory,
+            checked = settings.clearOnExitHistory,
+            onCheckedChange = onClearOnExitHistory,
+        )
+        BrowserCheckRow(
+            title = str.clearOnExitCache,
+            checked = settings.clearOnExitCache,
+            onCheckedChange = onClearOnExitCache,
+        )
+        BrowserCheckRow(
+            title = str.clearOnExitPasswords,
+            checked = settings.clearOnExitPasswords,
+            onCheckedChange = onClearOnExitPasswords,
+        )
+        BrowserCheckRow(
+            title = str.clearOnExitCookies,
+            checked = settings.clearOnExitCookies,
+            onCheckedChange = onClearOnExitCookies,
+        )
+    }
+
+    if (confirmClearCache) {
+        BrowserDialog(
+            title = str.clearCacheTitle,
+            message = str.clearCacheConfirmMessage(cacheSizeLabel),
+            confirmText = str.clear,
+            confirmDestructive = true,
+            onConfirm = {
+                confirmClearCache = false
+                onClearCache()
+            },
+            onDismiss = { confirmClearCache = false },
+        )
     }
 }
 

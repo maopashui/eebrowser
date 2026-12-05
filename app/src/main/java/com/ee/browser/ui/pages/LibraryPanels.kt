@@ -36,6 +36,7 @@ import com.ee.browser.data.db.entity.DownloadEntity
 import com.ee.browser.data.db.entity.DownloadStatus
 import com.ee.browser.data.db.entity.HistoryEntity
 import com.ee.browser.feature.search.SearchEngine
+import com.ee.browser.ui.components.ApkActionsSheet
 import com.ee.browser.ui.components.BookmarkEditDialog
 import com.ee.browser.ui.components.BrowserDialog
 import com.ee.browser.ui.components.BrowserDialogAction
@@ -188,6 +189,8 @@ fun DownloadsPanel(
     downloads: List<DownloadEntity>,
     onClose: () -> Unit,
     onOpen: (DownloadEntity) -> Unit,
+    onInstallApk: (DownloadEntity) -> Unit,
+    isApk: (DownloadEntity) -> Boolean,
     onCancel: (Long) -> Unit,
     onRedownload: (DownloadEntity) -> Unit,
     onCopyUrl: (DownloadEntity) -> Unit,
@@ -203,6 +206,7 @@ fun DownloadsPanel(
     var batchMode by remember { mutableStateOf(false) }
     var selectedIds by remember { mutableStateOf(emptySet<Long>()) }
     var actionTarget by remember { mutableStateOf<DownloadEntity?>(null) }
+    var apkTarget by remember { mutableStateOf<DownloadEntity?>(null) }
     var renameTarget by remember { mutableStateOf<DownloadEntity?>(null) }
     var showNewDialog by remember { mutableStateOf(false) }
 
@@ -248,6 +252,8 @@ fun DownloadsPanel(
                                             } else {
                                                 selectedIds + item.id
                                             }
+                                        } else if (isApk(item)) {
+                                            apkTarget = item
                                         } else {
                                             onOpen(item)
                                         }
@@ -342,6 +348,7 @@ fun DownloadsPanel(
         actionTarget?.let { target ->
             DownloadActionsSheet(
                 item = target,
+                isApk = isApk(target),
                 onDismiss = { actionTarget = null },
                 onRedownload = {
                     actionTarget = null
@@ -359,6 +366,10 @@ fun DownloadsPanel(
                     actionTarget = null
                     renameTarget = target
                 },
+                onInstall = {
+                    actionTarget = null
+                    onInstallApk(target)
+                },
                 onOpenExternal = {
                     actionTarget = null
                     onOpen(target)
@@ -366,6 +377,21 @@ fun DownloadsPanel(
                 onDeleteFile = {
                     actionTarget = null
                     onDeleteFile(target)
+                },
+            )
+        }
+
+        apkTarget?.let { target ->
+            ApkActionsSheet(
+                fileName = target.fileName,
+                onDismiss = { apkTarget = null },
+                onInstall = {
+                    apkTarget = null
+                    onInstallApk(target)
+                },
+                onOpenExternal = {
+                    apkTarget = null
+                    onOpen(target)
                 },
             )
         }
@@ -467,11 +493,13 @@ fun DownloadsPanel(
 @Composable
 private fun DownloadActionsSheet(
     item: DownloadEntity,
+    isApk: Boolean,
     onDismiss: () -> Unit,
     onRedownload: () -> Unit,
     onCopyUrl: () -> Unit,
     onShare: () -> Unit,
     onRename: () -> Unit,
+    onInstall: () -> Unit,
     onOpenExternal: () -> Unit,
     onDeleteFile: () -> Unit,
 ) {
@@ -504,6 +532,9 @@ private fun DownloadActionsSheet(
             SheetActionRow(text = str.copyUrl, onClick = onCopyUrl)
             SheetActionRow(text = str.shareFile, onClick = onShare)
             SheetActionRow(text = str.rename, onClick = onRename)
+            if (isApk) {
+                SheetActionRow(text = str.installApk, onClick = onInstall)
+            }
             SheetActionRow(text = str.openInOtherApp, onClick = onOpenExternal)
             HorizontalDivider(thickness = EeSpacing.Hairline, color = EeColor.Hairline)
             SheetActionRow(text = str.deleteFile, destructive = true, onClick = onDeleteFile)
