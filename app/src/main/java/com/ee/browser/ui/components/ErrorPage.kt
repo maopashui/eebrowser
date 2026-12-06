@@ -86,10 +86,10 @@ fun ErrorPage(
             }
             Text(
                 text = str.retry,
-                style = EeTypography.labelLarge.copy(color = EeColor.OnPrimary),
+                style = EeTypography.labelLarge.copy(color = EeColor.TextPrimary),
                 modifier = Modifier
-                    .border(EeSpacing.Hairline, EeColor.Primary, EeShape.Default)
-                    .background(EeColor.Primary, EeShape.Default)
+                    .border(EeSpacing.Hairline, EeColor.HairlineStrong, EeShape.Default)
+                    .background(EeColor.SurfaceContainerHigh, EeShape.Default)
                     .clickable(onClick = onRetry)
                     .padding(horizontal = EeSpacing.Lg, vertical = EeSpacing.Sm),
             )

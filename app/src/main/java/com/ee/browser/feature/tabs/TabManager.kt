@@ -40,7 +40,14 @@ class TabManager(
     val activeTab: Tab?
         get() = _tabs.value.find { it.id == _activeTabId.value }
 
-    fun create(private: Boolean, useDesktopUa: Boolean = false): CreateTabResult {
+    fun create(
+        private: Boolean,
+        useDesktopUa: Boolean = false,
+        openerTabId: String? = null,
+        closeOnBack: Boolean = false,
+        startAsHome: Boolean = true,
+        title: String? = null,
+    ): CreateTabResult {
         val evicted = mutableListOf<Pair<String, Boolean>>()
         while (_tabs.value.size >= maxTabs) {
             val victim = _tabs.value.firstOrNull { it.id != _activeTabId.value }
@@ -51,10 +58,16 @@ class TabManager(
 
         val tab = Tab(
             id = nextId(private),
-            title = if (private) "无痕标签页" else "新标签页",
+            title = title ?: when {
+                closeOnBack -> "打开的页面"
+                private -> "无痕标签页"
+                else -> "新标签页"
+            },
             isPrivate = private,
-            isHome = true,
+            isHome = startAsHome,
             useDesktopUa = useDesktopUa,
+            openerTabId = openerTabId,
+            closeOnBack = closeOnBack,
         )
         _tabs.update { it + tab }
         _activeTabId.value = tab.id
@@ -70,9 +83,10 @@ class TabManager(
     }
 
     /**
+     * @param preferSelectId when closing the active tab, prefer selecting this id if still open
      * @return closed tab id to isPrivate (for resource cleanup)
      */
-    fun close(id: String): List<Pair<String, Boolean>> {
+    fun close(id: String, preferSelectId: String? = null): List<Pair<String, Boolean>> {
         val current = _tabs.value
         val target = current.find { it.id == id } ?: return emptyList()
         val remaining = current.filterNot { it.id == id }
@@ -88,7 +102,10 @@ class TabManager(
 
         _tabs.value = remaining
         if (_activeTabId.value == id) {
-            val next = remaining.last()
+            val preferred = preferSelectId
+                ?.takeIf { pid -> remaining.any { it.id == pid } }
+            val next = preferred?.let { pid -> remaining.first { it.id == pid } }
+                ?: remaining.last()
             _activeTabId.value = next.id
             if (!next.isPrivate) lastNormalActiveId = next.id
         }

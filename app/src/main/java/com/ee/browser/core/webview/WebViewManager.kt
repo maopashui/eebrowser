@@ -103,6 +103,27 @@ class WebViewManager(
      */
     var onFaviconReceived: ((pageUrl: String, icon: Bitmap) -> Unit)? = null
 
+    /**
+     * `window.open` / target=_blank. Host must create a tab WebView, assign it to
+     * [Message.obj] as [WebView.WebViewTransport], then [Message.sendToTarget].
+     */
+    var onCreatePopupWindow: (
+        (
+            openerTabId: String,
+            isUserGesture: Boolean,
+            resultMsg: Message,
+        ) -> Boolean
+    )? = null
+
+    /** `window.close()` from a popup WebView. */
+    var onClosePopupWindow: ((tabId: String) -> Unit)? = null
+
+    /**
+     * Video-play gesture followed by a main-frame navigation (ad jump).
+     * Return true if a new tab was opened for [url].
+     */
+    var onOpenUrlInNewTab: ((openerTabId: String, url: String) -> Boolean)? = null
+
     fun getState(tabId: String): TabWebState =
         states[tabId] ?: TabWebState(tabId = tabId)
 
@@ -122,6 +143,36 @@ class WebViewManager(
             onStateChanged(initial)
         } else if (states[tabId]?.isPrivate != isPrivate) {
             updateState(tabId) { it.copy(isPrivate = isPrivate) }
+        }
+    }
+
+    /**
+     * Leave the Compose Home surface before a child/popup navigation so
+     * [handleEvent] does not drop WebView callbacks (which are ignored while isHome).
+     * Used for window.open (URL arrives via WebViewTransport) and video-ad new tabs.
+     */
+    fun leaveHomeForNavigation(tabId: String, provisionalUrl: String? = null) {
+        val webView = webViews[tabId]
+        if (webView != null) {
+            cancelPendingReveal(tabId, webView)
+            hiddenOldUrls[tabId] = webView.url.orEmpty()
+            webView.visibility = View.INVISIBLE
+        }
+        val url = provisionalUrl?.trim().orEmpty()
+        updateState(tabId) {
+            it.copy(
+                isHome = false,
+                errorMessage = null,
+                url = url.ifBlank { it.url },
+                title = when {
+                    url.isNotBlank() -> url
+                    it.title.isNotBlank() && !it.isHome -> it.title
+                    else -> "打开的页面"
+                },
+                isLoading = true,
+                progress = 0f,
+                awaitingFirstPaint = true,
+            )
         }
     }
 
@@ -194,11 +245,16 @@ class WebViewManager(
             settings.mediaPlaybackRequiresUserGesture = false
             settings.allowContentAccess = true
             settings.allowFileAccess = true
+            settings.setSupportMultipleWindows(true)
+            // Needed so gesture-triggered window.open (ad / share popups) reaches onCreateWindow.
+            settings.javaScriptCanOpenWindowsAutomatically = true
 
             CookieManager.getInstance().setAcceptThirdPartyCookies(this, !isPrivate)
 
             uaManager.applyTo(this, useDesktopUa)
             nightModeController.applyBaseSettings(this)
+
+            addJavascriptInterface(VideoNavHelper.bridgeFor(tabId), "EeVideoNav")
 
             webViewClient = EeWebViewClient(
                 tabId = tabId,
@@ -206,9 +262,13 @@ class WebViewManager(
                 shouldBlock = { uri -> adBlockEngine.shouldBlock(uri) },
                 onPageReady = { view, _ ->
                     nightModeController.applyPageNightIfNeeded(view)
+                    VideoNavHelper.installHooks(view)
                 },
                 onExternalUri = { uri ->
                     onExternalUri?.invoke(uri)
+                },
+                onOpenInNewTab = { url ->
+                    onOpenUrlInNewTab?.invoke(tabId, url) == true
                 },
             )
             webChromeClient = EeWebChromeClient(
@@ -222,6 +282,12 @@ class WebViewManager(
                 },
                 onShowFileChooser = { callback, params ->
                     onShowFileChooser?.invoke(callback, params) == true
+                },
+                onCreateWindow = { _, isUserGesture, resultMsg ->
+                    onCreatePopupWindow?.invoke(tabId, isUserGesture, resultMsg) == true
+                },
+                onCloseWindow = {
+                    onClosePopupWindow?.invoke(tabId)
                 },
             )
             setDownloadListener { url, userAgent, contentDisposition, mimeType, contentLength ->
@@ -304,6 +370,7 @@ class WebViewManager(
         activeHomeMarker.remove(tabId)
         homeOverlayReturn.remove(tabId)
         suppressBlankAfterError.remove(tabId)
+        VideoNavHelper.clear(tabId)
         val wasPrivate = states[tabId]?.isPrivate == true
         states.remove(tabId)
         useDesktopUaByTab.remove(tabId)
@@ -320,6 +387,12 @@ class WebViewManager(
         if (activeTabId == tabId) {
             activeTabId = null
         }
+    }
+
+    /** True when the active WebView has in-page history to go back to. */
+    fun canGoBackInPage(): Boolean {
+        val tabId = activeTabId ?: return false
+        return webViews[tabId]?.canGoBack() == true
     }
 
     fun destroyAll() {

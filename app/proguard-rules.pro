@@ -23,6 +23,9 @@
 -keepclassmembers class * {
     @android.webkit.JavascriptInterface <methods>;
 }
+-keepclassmembers class com.ee.browser.core.webview.VideoNavHelper$Bridge {
+    @android.webkit.JavascriptInterface <methods>;
+}
 
 # ML Kit barcode scanning
 -keep class com.google.mlkit.** { *; }

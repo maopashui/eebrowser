@@ -13,8 +13,8 @@ android {
         applicationId = "com.ee.browser"
         minSdk = 26
         targetSdk = 35
-        versionCode = 26
-        versionName = "0.1.25"
+        versionCode = 36
+        versionName = "0.1.35"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk {
             abiFilters += listOf("arm64-v8a")

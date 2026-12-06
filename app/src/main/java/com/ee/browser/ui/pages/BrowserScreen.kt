@@ -16,6 +16,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
+import android.webkit.WebView
 import android.widget.FrameLayout
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
@@ -872,13 +873,89 @@ private fun BrowserScreenContent(
     }
 
     fun closeTab(id: String) {
-        val closed = tabManager.close(id)
+        val target = tabManager.tabs.value.find { it.id == id }
+        val closed = tabManager.close(id, preferSelectId = target?.openerTabId)
         closed.forEach { (closedId, isPrivate) ->
             disposeTabResources(closedId, isPrivate)
         }
         val active = tabManager.activeTab ?: return
         webViewManager.ensureTab(active.id, active.isPrivate)
         webViewManager.setActiveTab(active.id)
+    }
+
+    /**
+     * Popup / video-ad jump: keep the opener tab intact and mark the child so Back
+     * closes it when it has no in-page history.
+     */
+    fun openChildTab(
+        openerTabId: String,
+        url: String? = null,
+        closeOnBack: Boolean = true,
+    ): String? {
+        val opener = tabManager.tabs.value.find { it.id == openerTabId }
+            ?: tabManager.activeTab
+        val result = tabManager.create(
+            private = opener?.isPrivate == true,
+            useDesktopUa = opener?.useDesktopUa == true,
+            openerTabId = openerTabId,
+            closeOnBack = closeOnBack,
+            startAsHome = false,
+            title = "打开的页面",
+        )
+        result.evictedIds.forEach { (id, wasPrivate) ->
+            disposeTabResources(id, wasPrivate)
+        }
+        webViewManager.ensureTab(result.tab.id, result.tab.isPrivate)
+        webViewManager.obtainWebView(
+            tabId = result.tab.id,
+            isPrivate = result.tab.isPrivate,
+            useDesktopUa = result.tab.useDesktopUa,
+        )
+        webViewManager.setActiveTab(result.tab.id)
+        // Must leave Home before popup transport / loadUrl, otherwise PageStarted is ignored.
+        webViewManager.leaveHomeForNavigation(result.tab.id, provisionalUrl = url)
+        if (!url.isNullOrBlank()) {
+            webViewManager.loadUrl(url, searchEngine.queryTemplate)
+        }
+        showTabs = false
+        isEditing = false
+        overlay = OverlayPanel.None
+        return result.tab.id
+    }
+
+    /** Back for browse chrome: close ephemeral tabs at their root instead of going Home. */
+    fun handleBrowseBack(): Boolean {
+        val tab = currentTab
+        if (tab?.closeOnBack == true && !webViewManager.canGoBackInPage()) {
+            closeTab(tab.id)
+            return true
+        }
+        if (webViewManager.goBack()) return true
+        if (tab?.closeOnBack == true) {
+            closeTab(tab.id)
+            return true
+        }
+        if (!currentState.isHome) {
+            webViewManager.goHome(allowReturnToPage = false)
+            return true
+        }
+        return false
+    }
+
+    LaunchedEffect(Unit) {
+        webViewManager.onCreatePopupWindow = popup@{ openerId, _, resultMsg ->
+            val childId = openChildTab(openerId, url = null, closeOnBack = true)
+                ?: return@popup false
+            val childWv = webViewManager.getWebView(childId) ?: return@popup false
+            val transport = resultMsg.obj as? WebView.WebViewTransport ?: return@popup false
+            transport.webView = childWv
+            resultMsg.sendToTarget()
+            true
+        }
+        webViewManager.onClosePopupWindow = { tabId -> closeTab(tabId) }
+        webViewManager.onOpenUrlInNewTab = { openerId, url ->
+            openChildTab(openerId, url = url, closeOnBack = true) != null
+        }
     }
 
     fun closeAllTabs() {
@@ -1005,8 +1082,7 @@ private fun BrowserScreenContent(
             showTabs -> showTabs = false
             isEditing -> isEditing = false
             overlay != OverlayPanel.None -> overlay = OverlayPanel.None
-            webViewManager.goBack() -> Unit
-            !currentState.isHome -> webViewManager.goHome(allowReturnToPage = false)
+            handleBrowseBack() -> Unit
             else -> {
                 val now = System.currentTimeMillis()
                 if (now - lastBackPressAt <= 2000L) {
@@ -1345,16 +1421,7 @@ private fun BrowserScreenContent(
                                     barHeightPx = topBarHeightPx,
                                     topBarCollapsePx = collapsePx,
                                     onTopBarCollapsePx = { topBarCollapsePx = it },
-                                    onSwipeBack = {
-                                        if (webViewManager.goBack()) {
-                                            true
-                                        } else if (!currentState.isHome) {
-                                            webViewManager.goHome(allowReturnToPage = false)
-                                            true
-                                        } else {
-                                            false
-                                        }
-                                    },
+                                    onSwipeBack = { handleBrowseBack() },
                                     onSwipeForward = { webViewManager.goForward() },
                                     onPullRefresh = { webViewManager.reload() },
                                     modifier = Modifier.fillMaxSize(),
@@ -1569,11 +1636,7 @@ private fun BrowserScreenContent(
                         canGoBack = currentState.canGoBack || !currentState.isHome,
                         canGoForward = currentState.canGoForward,
                         tabCount = tabs.size.coerceAtLeast(1),
-                        onBack = {
-                            if (!webViewManager.goBack() && !currentState.isHome) {
-                                webViewManager.goHome(allowReturnToPage = false)
-                            }
-                        },
+                        onBack = { handleBrowseBack() },
                         onForward = { webViewManager.goForward() },
                         onHome = {
                             showTabs = false

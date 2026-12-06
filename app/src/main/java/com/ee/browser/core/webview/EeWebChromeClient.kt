@@ -2,6 +2,7 @@ package com.ee.browser.core.webview
 
 import android.graphics.Bitmap
 import android.net.Uri
+import android.os.Message
 import android.view.View
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
@@ -16,6 +17,12 @@ class EeWebChromeClient(
         ValueCallback<Array<Uri>>,
         FileChooserParams,
     ) -> Boolean = { _, _ -> false },
+    private val onCreateWindow: (
+        isDialog: Boolean,
+        isUserGesture: Boolean,
+        resultMsg: Message,
+    ) -> Boolean = { _, _, _ -> false },
+    private val onCloseWindow: () -> Unit = {},
 ) : WebChromeClient() {
 
     private var lastEmittedProgress = -1
@@ -90,6 +97,20 @@ class EeWebChromeClient(
 
     override fun onHideCustomView() {
         onExitFullscreen()
+    }
+
+    override fun onCreateWindow(
+        view: WebView?,
+        isDialog: Boolean,
+        isUserGesture: Boolean,
+        resultMsg: Message?,
+    ): Boolean {
+        if (resultMsg == null) return false
+        return onCreateWindow(isDialog, isUserGesture, resultMsg)
+    }
+
+    override fun onCloseWindow(window: WebView?) {
+        onCloseWindow()
     }
 
     companion object {

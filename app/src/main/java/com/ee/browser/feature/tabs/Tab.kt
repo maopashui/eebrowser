@@ -11,6 +11,13 @@ data class Tab(
     val isHome: Boolean = true,
     /** Per-tab desktop UA; menu toggle only affects the active tab. */
     val useDesktopUa: Boolean = false,
+    /** Tab that opened this one (popup / video-ad jump). Not persisted. */
+    val openerTabId: String? = null,
+    /**
+     * When true, system/back at the root of this tab closes it and returns to
+     * [openerTabId] instead of showing Home — keeps the opener's media intact.
+     */
+    val closeOnBack: Boolean = false,
 )
 
 data class TabSnapshot(

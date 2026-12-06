@@ -184,10 +184,24 @@ private class SwipeNavigationLayout(context: Context) : FrameLayout(context) {
     private var fingerDown = false
     private var ignoringScroll = false
 
-    private var pullAllowedForGesture = false
+    /**
+     * Pull-to-refresh state machine (per finger gesture):
+     *
+     * - Armed only if DOWN began already at page top. Mid-page → top in the same
+     *   gesture stays blocked until the finger lifts and presses again.
+     * - While armed at the expanded top: pull down shows the refresh affordance;
+     *   still holding, swipe up reduces/cancels it; pull down again re-enters —
+     *   no need to lift the finger.
+     * - Expanding a collapsed chrome bar does not by itself arm refresh when the
+     *   gesture started below the top.
+     */
+    private var pullArmed = false
+    private var pullBlocked = false
     private var innerScrolledDown = false
     private var pulling = false
     private var pullOffset = 0f
+    /** Finger Y relative to down, used so 上滑 can shrink pull without releasing. */
+    private var pullDownRawY = 0f
 
     /**
      * After a fast fling toward page top: reveal during deceleration (fast→slow),
@@ -310,6 +324,13 @@ private class SwipeNavigationLayout(context: Context) : FrameLayout(context) {
         }
         lastScrollAtMs = now
 
+        // Left the absolute top during this press → this gesture may not refresh,
+        // even if the finger later scrolls back to y=0 (mid-page → top case).
+        if (fingerDown && scrollY > 1) {
+            pullBlocked = true
+            if (pulling) resetPull()
+        }
+
         // Scroll down → collapse bar first by undoing that portion of page scroll.
         if (dy > 0 && collapsePx < height - 0.5f && !drivingExpand) {
             cancelFlingReveal()
@@ -397,9 +418,37 @@ private class SwipeNavigationLayout(context: Context) : FrameLayout(context) {
         webView.evaluateJavascript(js) { res ->
             if (res == "\"1\"" || res == "1") {
                 innerScrolledDown = true
+                pullBlocked = true
+                pullArmed = false
                 if (pulling) resetPull()
             }
         }
+    }
+
+    private fun canPullRefreshNow(): Boolean {
+        return pullArmed &&
+            !pullBlocked &&
+            !innerScrolledDown &&
+            !triggered &&
+            pageAtTop() &&
+            collapsePx < 1f
+    }
+
+    private fun updatePullFromFinger(totalPullDy: Float) {
+        if (totalPullDy <= pullStartSlop) {
+            // Swipe back up far enough: dismiss the affordance but stay armed so a
+            // continued hold can pull down into refresh again without lifting.
+            if (pulling) resetPull()
+            return
+        }
+        if (!pulling) {
+            pulling = true
+            edgeBackEligible = false
+            edgeForwardEligible = false
+        }
+        val rawPull = (totalPullDy - pullStartSlop) * 0.45f
+        pullOffset = rawPull.coerceIn(0f, pullMaxDistance)
+        onPullStateChanged(pullOffset, pullOffset >= pullTriggerDistance)
     }
 
     private fun cancelChildTouch(ev: MotionEvent) {
@@ -408,6 +457,18 @@ private class SwipeNavigationLayout(context: Context) : FrameLayout(context) {
         val cancel = MotionEvent.obtain(ev).apply { action = MotionEvent.ACTION_CANCEL }
         super.dispatchTouchEvent(cancel)
         cancel.recycle()
+    }
+
+    /**
+     * Re-deliver a DOWN to the WebView after we had cancelled it (e.g. user 上滑
+     * out of pull-to-refresh but keeps the finger down to scroll the page).
+     */
+    private fun resumeChildTouch(ev: MotionEvent) {
+        if (!sentCancelToChild) return
+        sentCancelToChild = false
+        val down = MotionEvent.obtain(ev).apply { action = MotionEvent.ACTION_DOWN }
+        super.dispatchTouchEvent(down)
+        down.recycle()
     }
 
     override fun onViewAdded(child: View?) {
@@ -436,6 +497,7 @@ private class SwipeNavigationLayout(context: Context) : FrameLayout(context) {
                 downX = ev.x
                 downRawY = ev.rawY
                 lastRawY = ev.rawY
+                pullDownRawY = ev.rawY
                 fingerDown = true
                 drivingExpand = false
                 sentCancelToChild = false
@@ -446,8 +508,11 @@ private class SwipeNavigationLayout(context: Context) : FrameLayout(context) {
                 val wv = currentWebView()
                 val atTop = pageAtTop()
                 innerScrolledDown = false
-                pullAllowedForGesture = topBarVisible && atTop && collapsePx < 1f
-                if (pullAllowedForGesture && wv != null) {
+                // Arm only when the press begins already at page top. Arriving at
+                // top later in this gesture stays blocked until the next DOWN.
+                pullArmed = atTop
+                pullBlocked = !atTop
+                if (pullArmed && wv != null) {
                     probeInnerScrollAt(wv, ev.x, ev.y)
                 }
                 resetPull()
@@ -458,53 +523,84 @@ private class SwipeNavigationLayout(context: Context) : FrameLayout(context) {
                 lastRawY = ev.rawY
                 val totalDx = ev.x - downX
                 val totalDy = ev.rawY - downRawY
-
-                // Pull-to-refresh when bar fully shown at top.
-                if (pullAllowedForGesture && !innerScrolledDown && !triggered && !drivingExpand) {
-                    val atTopNow = pageAtTop()
-                    if (!pulling && atTopNow && collapsePx < 1f &&
-                        totalDy > pullStartSlop && totalDy > abs(totalDx) * 2.0f
-                    ) {
-                        pulling = true
-                        edgeBackEligible = false
-                        edgeForwardEligible = false
-                        cancelChildTouch(ev)
-                    }
-                    if (pulling) {
-                        val rawPull = (totalDy - pullStartSlop) * 0.45f
-                        if (rawPull <= 0f) {
-                            pullOffset = 0f
-                            onPullStateChanged(0f, false)
-                        } else {
-                            pullOffset = rawPull.coerceAtMost(pullMaxDistance)
-                            onPullStateChanged(pullOffset, pullOffset >= pullTriggerDistance)
-                        }
-                        return true
-                    }
-                }
-
-                // Expand chrome 1:1 at page top (WebView cannot scroll further up).
                 val atTop = pageAtTop()
                 val verticalIntent = abs(totalDy) > touchSlop && abs(totalDy) > abs(totalDx) * 1.2f
-                if (verticalIntent && fingerDy > 0.1f && collapsePx > 0.5f && atTop) {
+
+                // Active pull session: track against the pull anchor so 上滑 shrinks
+                // the indicator and a later 下拉 (still holding) can re-enter.
+                if (pulling) {
+                    val pullDy = ev.rawY - pullDownRawY
+                    updatePullFromFinger(pullDy)
+                    if (pulling) {
+                        cancelChildTouch(ev)
+                        return true
+                    }
+                    // Pull fully cancelled by 上滑: re-anchor and give the WebView
+                    // the stream back so the user can keep scrolling the page.
+                    pullDownRawY = ev.rawY
+                    resumeChildTouch(ev)
+                }
+
+                // Expand chrome 1:1 at page top — only when this gesture may still
+                // enter pull-to-refresh. Mid-page → top (pullBlocked) must keep the
+                // WebView touch stream so 往回滑动 can scroll content after the bar
+                // collapses (handleWebScroll), instead of getting stuck on chrome-only.
+                if (!pullBlocked &&
+                    verticalIntent &&
+                    fingerDy > 0.1f &&
+                    collapsePx > 0.5f &&
+                    atTop
+                ) {
                     val next = (collapsePx - fingerDy).coerceIn(0f, height)
                     setCollapseImmediate(next)
                     drivingExpand = next > 0.5f
                     cancelChildTouch(ev)
                     if (next <= 0.5f) {
-                        // Fully expanded: hand off to pull-to-refresh if still dragging down.
                         drivingExpand = false
-                        if (pullAllowedForGesture || (topBarVisible && pageAtTop())) {
-                            pullAllowedForGesture = true
-                            pulling = true
-                            pullOffset = 0f
-                            onPullStateChanged(0f, false)
-                        }
+                        pullDownRawY = ev.rawY
                     }
                     return true
                 }
-                if (drivingExpand) {
+                if (drivingExpand && !pullBlocked) {
                     return true
+                }
+                // If we had been driving expand but this gesture is blocked, drop it
+                // so subsequent moves reach the WebView.
+                if (pullBlocked) {
+                    drivingExpand = false
+                }
+
+                // After a pull cancel we may still be holding chrome manually only
+                // while the child has not been resumed; prefer resumeChildTouch above.
+                if (sentCancelToChild &&
+                    !pullBlocked &&
+                    atTop &&
+                    fingerDy < -0.1f &&
+                    collapsePx < height - 0.5f &&
+                    abs(totalDy) > abs(totalDx)
+                ) {
+                    setCollapseImmediate((collapsePx - fingerDy).coerceIn(0f, height))
+                    if (collapsePx >= height - 0.5f) {
+                        // Bar fully hidden: hand scroll back to the page.
+                        resumeChildTouch(ev)
+                    }
+                    return true
+                }
+
+                // Enter pull-to-refresh when armed at the expanded top.
+                // Distance is from pullDownRawY (re-anchored after expand / 上滑 cancel)
+                // so mid-gesture chrome expand does not inflate the pull, and a held
+                // 上滑→下拉 can re-enter without lifting.
+                val fromAnchor = ev.rawY - pullDownRawY
+                if (canPullRefreshNow() &&
+                    fromAnchor > pullStartSlop &&
+                    fromAnchor > abs(ev.x - downX) * 2.0f
+                ) {
+                    updatePullFromFinger(fromAnchor)
+                    if (pulling) {
+                        cancelChildTouch(ev)
+                        return true
+                    }
                 }
 
                 // Edge-only horizontal swipe for back/forward.
@@ -539,7 +635,8 @@ private class SwipeNavigationLayout(context: Context) : FrameLayout(context) {
                 drivingExpand = false
                 edgeBackEligible = false
                 edgeForwardEligible = false
-                pullAllowedForGesture = false
+                pullArmed = false
+                pullBlocked = false
 
                 if (collapsePx >= height - 0.5f &&
                     yVel > flingRevealVelocity &&
@@ -573,7 +670,8 @@ private class SwipeNavigationLayout(context: Context) : FrameLayout(context) {
                 drivingExpand = false
                 edgeBackEligible = false
                 edgeForwardEligible = false
-                pullAllowedForGesture = false
+                pullArmed = false
+                pullBlocked = false
                 resetPull()
                 if (triggered) {
                     triggered = false

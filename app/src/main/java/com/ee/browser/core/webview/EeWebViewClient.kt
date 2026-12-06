@@ -21,14 +21,33 @@ class EeWebViewClient(
     private val shouldBlock: (Uri) -> Boolean = { false },
     private val onPageReady: (WebView, String) -> Unit = { _, _ -> },
     private val onExternalUri: (Uri) -> Unit = {},
+    /**
+     * When a main-frame navigation should open in a new tab (e.g. video-ad jump),
+     * return true after handling. [url] is http(s) only.
+     */
+    private val onOpenInNewTab: (url: String) -> Boolean = { false },
 ) : WebViewClient() {
 
     override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
         val uri = request?.url ?: return false
         val scheme = uri.scheme?.lowercase().orEmpty()
-        if (scheme in WEB_SCHEMES) return false
-        onExternalUri(uri)
-        return true
+        if (scheme !in WEB_SCHEMES) {
+            onExternalUri(uri)
+            return true
+        }
+        if (scheme != "http" && scheme != "https") return false
+        if (request.isForMainFrame &&
+            !request.isRedirect &&
+            request.hasGesture() &&
+            VideoNavHelper.consumeRecentGesture(tabId)
+        ) {
+            val next = uri.toString()
+            val current = view?.url.orEmpty()
+            if (next.isNotBlank() && next != current && onOpenInNewTab(next)) {
+                return true
+            }
+        }
+        return false
     }
 
     override fun shouldInterceptRequest(

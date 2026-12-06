@@ -185,14 +185,15 @@ fun ExternalAppSheet(
                         Box(
                             modifier = Modifier
                                 .weight(1f)
-                                .background(EeColor.Primary, EeShape.Default)
+                                .border(EeSpacing.Hairline, EeColor.HairlineStrong, EeShape.Default)
+                                .background(EeColor.SurfaceContainerHigh, EeShape.Default)
                                 .clickable { onAllow(rememberChecked) }
                                 .padding(vertical = 10.dp),
                             contentAlignment = Alignment.Center,
                         ) {
                             Text(
                                 text = str.allowOpen,
-                                style = EeTypography.labelLarge.copy(color = EeColor.OnPrimary),
+                                style = EeTypography.labelLarge.copy(color = EeColor.TextPrimary),
                             )
                         }
                     }

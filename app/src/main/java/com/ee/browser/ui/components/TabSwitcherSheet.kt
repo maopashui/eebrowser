@@ -223,7 +223,8 @@ fun TabSwitcherDrawer(
 
                         Row(
                             modifier = Modifier
-                                .background(EeColor.Primary, ActionShape)
+                                .border(EeSpacing.Hairline, EeColor.HairlineStrong, ActionShape)
+                                .background(EeColor.SurfaceContainerHigh, ActionShape)
                                 .clickable(onClick = onNewTab)
                                 .padding(horizontal = 14.dp, vertical = 9.dp),
                             verticalAlignment = Alignment.CenterVertically,
@@ -232,12 +233,12 @@ fun TabSwitcherDrawer(
                             BrowserIcon(
                                 imageVector = EeIcons.Add,
                                 contentDescription = null,
-                                tint = EeColor.OnPrimary,
+                                tint = EeColor.TextMuted,
                                 size = 16.dp,
                             )
                             Text(
                                 text = LocalEeStrings.current.newTab,
-                                style = EeTypography.labelLarge.copy(color = EeColor.OnPrimary),
+                                style = EeTypography.labelLarge.copy(color = EeColor.TextPrimary),
                             )
                         }
                     }
@@ -275,13 +276,14 @@ private fun TabRow(
         if (tab.isSelected) {
             Box(
                 modifier = Modifier
-                    .background(EeColor.Primary, EeShape.Micro)
+                    .border(EeSpacing.Hairline, EeColor.HairlineStrong, EeShape.Micro)
+                    .background(EeColor.SurfaceContainerHigh, EeShape.Micro)
                     .padding(horizontal = 6.dp, vertical = 2.dp),
             ) {
                 Text(
                     text = "当前",
                     style = EeTypography.labelSmall.copy(
-                        color = EeColor.OnPrimary,
+                        color = EeColor.TextMuted,
                         fontSize = 10.sp,
                     ),
                 )
