@@ -78,7 +78,10 @@ fun BrowserDialog(
                 .padding(EeSpacing.Lg),
             verticalArrangement = Arrangement.spacedBy(EeSpacing.Md),
         ) {
-            Text(text = title, style = EeTypography.titleMedium)
+            Text(
+                text = title,
+                style = EeTypography.titleMedium.copy(color = EeColor.TextPrimary),
+            )
             content()
             actions()
         }

@@ -50,7 +50,7 @@ fun ApkActionsSheet(
         ) {
             Text(
                 text = fileName,
-                style = EeTypography.titleSmall,
+                style = EeTypography.titleSmall.copy(color = EeColor.TextPrimary),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.padding(horizontal = EeSpacing.Lg, vertical = EeSpacing.Sm),

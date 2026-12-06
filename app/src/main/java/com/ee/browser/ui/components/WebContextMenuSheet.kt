@@ -109,7 +109,7 @@ fun WebContextMenuSheet(
 
                     Text(
                         text = preview,
-                        style = EeTypography.titleSmall,
+                        style = EeTypography.titleSmall.copy(color = EeColor.TextMuted),
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.padding(

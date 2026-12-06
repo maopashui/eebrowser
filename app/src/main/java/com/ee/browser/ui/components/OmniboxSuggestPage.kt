@@ -189,7 +189,7 @@ private fun OmniboxSuggestionRow(
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = title,
-                style = EeTypography.bodyMedium,
+                style = EeTypography.bodyMedium.copy(color = EeColor.TextPrimary),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )

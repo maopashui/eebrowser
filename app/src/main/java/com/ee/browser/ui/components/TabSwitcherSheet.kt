@@ -268,7 +268,7 @@ private fun TabRow(
     ) {
         Text(
             text = tab.title.ifBlank { "新标签页" },
-            style = EeTypography.bodyMedium,
+            style = EeTypography.bodyMedium.copy(color = EeColor.TextPrimary),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),

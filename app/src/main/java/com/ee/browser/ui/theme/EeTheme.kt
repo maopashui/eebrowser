@@ -2,6 +2,7 @@ package com.ee.browser.ui.theme
 
 import android.app.Activity
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
@@ -105,7 +106,14 @@ fun EeTheme(
         MaterialTheme(
             colorScheme = colorScheme,
             typography = EeTypography,
-            content = content,
-        )
+        ) {
+            // Material3 Theme does not set LocalContentColor; Text without an
+            // explicit color would stay Color.Black — unreadable on dark chrome.
+            CompositionLocalProvider(
+                LocalContentColor provides colors.textPrimary,
+            ) {
+                content()
+            }
+        }
     }
 }

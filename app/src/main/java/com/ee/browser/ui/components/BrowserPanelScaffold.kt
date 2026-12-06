@@ -40,7 +40,7 @@ fun BrowserTopBar(
         )
         Text(
             text = title,
-            style = EeTypography.titleMedium,
+            style = EeTypography.titleMedium.copy(color = EeColor.TextPrimary),
             modifier = Modifier
                 .weight(1f)
                 .padding(horizontal = EeSpacing.Sm),

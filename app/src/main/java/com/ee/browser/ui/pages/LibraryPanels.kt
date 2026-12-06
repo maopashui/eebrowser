@@ -639,7 +639,7 @@ private fun DownloadActionsSheet(
         ) {
             Text(
                 text = item.fileName,
-                style = EeTypography.titleSmall,
+                style = EeTypography.titleSmall.copy(color = EeColor.TextPrimary),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.padding(horizontal = EeSpacing.Lg, vertical = EeSpacing.Sm),
@@ -756,7 +756,7 @@ private fun BookmarkRow(
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = item.title,
-                style = EeTypography.bodyMedium,
+                style = EeTypography.bodyMedium.copy(color = EeColor.TextPrimary),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -824,7 +824,7 @@ private fun DownloadRow(
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = item.fileName,
-                    style = EeTypography.bodyMedium,
+                    style = EeTypography.bodyMedium.copy(color = EeColor.TextPrimary),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )

@@ -41,7 +41,10 @@ fun BrowserNavRow(
         horizontalArrangement = Arrangement.spacedBy(EeSpacing.Sm),
     ) {
         Column(modifier = Modifier.weight(1f)) {
-            Text(text = title, style = EeTypography.bodyMedium)
+            Text(
+                text = title,
+                style = EeTypography.bodyMedium.copy(color = EeColor.TextPrimary),
+            )
             Text(
                 text = summary,
                 style = EeTypography.bodySmall.copy(color = EeColor.TextMuted),
@@ -74,7 +77,10 @@ fun BrowserSwitchRow(
         horizontalArrangement = Arrangement.spacedBy(EeSpacing.Md),
     ) {
         Column(modifier = Modifier.weight(1f)) {
-            Text(text = title, style = EeTypography.bodyMedium)
+            Text(
+                text = title,
+                style = EeTypography.bodyMedium.copy(color = EeColor.TextPrimary),
+            )
             Text(
                 text = subtitle,
                 style = EeTypography.bodySmall.copy(color = EeColor.TextMuted),
@@ -105,7 +111,10 @@ fun BrowserRadioRow(
             text = if (selected) "●" else "○",
             style = EeTypography.bodyMedium.copy(color = EeColor.TextPrimary),
         )
-        Text(text = title, style = EeTypography.bodyMedium)
+        Text(
+            text = title,
+            style = EeTypography.bodyMedium.copy(color = EeColor.TextPrimary),
+        )
     }
 }
 
@@ -147,7 +156,10 @@ fun BrowserCheckRow(
         }
         Spacer(modifier = Modifier.width(EeSpacing.Sm))
         Column(modifier = Modifier.weight(1f)) {
-            Text(text = title, style = EeTypography.bodyMedium)
+            Text(
+                text = title,
+                style = EeTypography.bodyMedium.copy(color = EeColor.TextPrimary),
+            )
             if (!subtitle.isNullOrBlank()) {
                 Text(
                     text = subtitle,

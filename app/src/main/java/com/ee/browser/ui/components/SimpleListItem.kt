@@ -37,7 +37,7 @@ fun SimpleListItem(
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = title.ifBlank { subtitle },
-                style = EeTypography.bodyMedium,
+                style = EeTypography.bodyMedium.copy(color = EeColor.TextPrimary),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )

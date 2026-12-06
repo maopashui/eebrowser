@@ -277,7 +277,10 @@ private fun SettingsAdBlockDetail(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Column(modifier = Modifier.weight(1f)) {
-                Text(text = str.reloadAdRules, style = EeTypography.bodyMedium)
+                Text(
+                    text = str.reloadAdRules,
+                    style = EeTypography.bodyMedium.copy(color = EeColor.TextPrimary),
+                )
                 Text(
                     text = str.adRulesCount(adRuleCount),
                     style = EeTypography.bodySmall.copy(color = EeColor.TextMuted),
@@ -316,7 +319,10 @@ private fun SettingsPrivacyDetail(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Column(modifier = Modifier.weight(1f)) {
-                Text(text = str.clearCacheTitle, style = EeTypography.bodyMedium)
+                Text(
+                    text = str.clearCacheTitle,
+                    style = EeTypography.bodyMedium.copy(color = EeColor.TextPrimary),
+                )
                 Text(
                     text = str.clearCacheSize(cacheSizeLabel),
                     style = EeTypography.bodySmall.copy(color = EeColor.TextMuted),
@@ -398,7 +404,10 @@ private fun SettingsAboutDetail(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Column(modifier = Modifier.weight(1f)) {
-                Text(text = "EE Browser", style = EeTypography.bodyLarge)
+                Text(
+                    text = "EE Browser",
+                    style = EeTypography.bodyLarge.copy(color = EeColor.TextPrimary),
+                )
                 Text(
                     text = "${str.versionLabel} v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
                     style = EeTypography.bodySmall.copy(color = EeColor.TextMuted),

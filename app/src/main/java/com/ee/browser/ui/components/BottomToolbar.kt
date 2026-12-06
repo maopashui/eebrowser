@@ -261,11 +261,15 @@ private fun FavoriteToolbarButton(
         DropdownMenu(
             expanded = menuOpen,
             onDismissRequest = { menuOpen = false },
+            containerColor = EeColor.SurfaceContainerLowest,
         ) {
             DropdownMenuItem(
                 text = {
                     Column {
-                        Text(str.addBookmark, style = EeTypography.bodyMedium)
+                        Text(
+                            str.addBookmark,
+                            style = EeTypography.bodyMedium.copy(color = EeColor.TextPrimary),
+                        )
                         Text(
                             text = str.addBookmarkHint,
                             style = EeTypography.labelSmall.copy(color = EeColor.TextMuted),
@@ -280,7 +284,10 @@ private fun FavoriteToolbarButton(
             DropdownMenuItem(
                 text = {
                     Column {
-                        Text(str.addToHome, style = EeTypography.bodyMedium)
+                        Text(
+                            str.addToHome,
+                            style = EeTypography.bodyMedium.copy(color = EeColor.TextPrimary),
+                        )
                         Text(
                             text = str.addToHomeHint,
                             style = EeTypography.labelSmall.copy(color = EeColor.TextMuted),

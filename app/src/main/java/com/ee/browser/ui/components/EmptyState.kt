@@ -25,7 +25,10 @@ fun EmptyState(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(EeSpacing.Xs),
     ) {
-        Text(text = title, style = EeTypography.titleMedium)
+        Text(
+            text = title,
+            style = EeTypography.titleMedium.copy(color = EeColor.TextPrimary),
+        )
         if (!subtitle.isNullOrBlank()) {
             Text(
                 text = subtitle,
