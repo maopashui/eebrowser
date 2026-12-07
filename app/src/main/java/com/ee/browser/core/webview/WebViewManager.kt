@@ -507,22 +507,10 @@ class WebViewManager(
                 goHomeInternal(tabId, canGoBack = true, canGoForward = true)
                 return true
             }
-            // Keep WebView hidden until the restored document commits; Chromium error
-            // documents stay covered by Compose ErrorPage instead of flashing English UI.
-            webViews[tabId]?.let { view ->
-                cancelPendingReveal(tabId, view)
-                view.visibility = View.INVISIBLE
-            }
-            updateState(tabId) {
-                it.copy(
-                    errorMessage = null,
-                    awaitingFirstPaint = true,
-                    isLoading = true,
-                    progress = 0f,
-                    slowLoadHint = false,
-                )
-            }
-            armSlowLoadHint(tabId)
+            // Mask briefly to avoid flashing the outgoing page / Chromium error docs.
+            // BFCache and SPA same-document history often skip PageFinished — always arm a
+            // reveal fallback so awaitingFirstPaint cannot stick (white screen).
+            beginHistoryRestoreMask(tabId)
             webView.goBackOrForward(backStep)
             updateState(tabId) {
                 it.copy(
@@ -555,6 +543,24 @@ class WebViewManager(
         }
 
         val forwardStep = historyStepSkippingBlanks(webView, forward = true) ?: return false
+        beginHistoryRestoreMask(tabId)
+        webView.goBackOrForward(forwardStep)
+        updateState(tabId) {
+            it.copy(
+                canGoBack = hasHistorySkippingBlanks(webView, forward = false),
+                canGoForward = hasHistorySkippingBlanks(webView, forward = true),
+            )
+        }
+        return true
+    }
+
+    /**
+     * Hide the WebView for a history restore, clear stale [hiddenOldUrls] (which can block
+     * [WebViewEvent.PageCommitVisible] reveal), and schedule a hard unveil deadline for
+     * SPA / BFCache paths that never fire PageFinished.
+     */
+    private fun beginHistoryRestoreMask(tabId: String) {
+        hiddenOldUrls.remove(tabId)
         webViews[tabId]?.let { view ->
             cancelPendingReveal(tabId, view)
             view.visibility = View.INVISIBLE
@@ -569,14 +575,7 @@ class WebViewManager(
             )
         }
         armSlowLoadHint(tabId)
-        webView.goBackOrForward(forwardStep)
-        updateState(tabId) {
-            it.copy(
-                canGoBack = hasHistorySkippingBlanks(webView, forward = false),
-                canGoForward = hasHistorySkippingBlanks(webView, forward = true),
-            )
-        }
-        return true
+        scheduleRevealWebView(tabId, delayMs = HISTORY_RESTORE_REVEAL_FALLBACK_MS)
     }
 
     override fun reload() {
@@ -685,6 +684,9 @@ class WebViewManager(
             webView.visibility = View.VISIBLE
         }
         hiddenOldUrls.remove(tabId)
+        if (states[tabId]?.awaitingFirstPaint == true) {
+            updateState(tabId) { it.copy(awaitingFirstPaint = false) }
+        }
     }
 
     private fun cancelPendingReveal(tabId: String, webView: WebView) {
@@ -725,6 +727,8 @@ class WebViewManager(
 
     companion object {
         private const val SLOW_LOAD_HINT_MS = 3_500L
+        /** SPA / BFCache history restore may never fire PageFinished — force unveil. */
+        private const val HISTORY_RESTORE_REVEAL_FALLBACK_MS = 350L
     }
 
     private fun handleEvent(event: WebViewEvent) {
@@ -740,7 +744,8 @@ class WebViewManager(
                 val recoveringFromError = !previous?.errorMessage.isNullOrBlank()
                 val maskForNight = nightModeController.pageNightEnabled &&
                     previous?.url != event.url
-                val shouldMask = maskForNight || recoveringFromError || previous?.awaitingFirstPaint == true
+                val wasAwaitingPaint = previous?.awaitingFirstPaint == true
+                val shouldMask = maskForNight || recoveringFromError || wasAwaitingPaint
                 if (shouldMask) {
                     webViews[event.tabId]?.let { view ->
                         cancelPendingReveal(event.tabId, view)
@@ -765,12 +770,21 @@ class WebViewManager(
                     )
                 }
                 armSlowLoadHint(event.tabId)
+                // BFCache treats PageStarted as restore-complete; PageFinished may never arrive.
+                // Reschedule unveil after cancelPendingReveal above so the mask cannot stick.
+                if (wasAwaitingPaint && !recoveringFromError) {
+                    scheduleRevealWebView(event.tabId, delayMs = 80L)
+                }
             }
             is WebViewEvent.PageCommitVisible -> {
                 if (isBlankNavigation(event.url)) return
                 if (!states[event.tabId]?.errorMessage.isNullOrBlank()) return
                 val oldUrl = hiddenOldUrls[event.tabId]
                 if (oldUrl == null || event.url != oldUrl) {
+                    scheduleRevealWebView(event.tabId, delayMs = 80L)
+                } else if (states[event.tabId]?.awaitingFirstPaint == true) {
+                    // Stale hide-for-url matched; still unveil so history restore cannot stick.
+                    hiddenOldUrls.remove(event.tabId)
                     scheduleRevealWebView(event.tabId, delayMs = 80L)
                 }
             }
