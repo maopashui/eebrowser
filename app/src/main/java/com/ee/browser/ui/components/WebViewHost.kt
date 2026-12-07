@@ -24,10 +24,12 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -48,11 +50,19 @@ import com.ee.browser.ui.theme.LocalEeStrings
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
+/**
+ * WebView + collapsing chrome treated as one rigid block:
+ * AddressBar and page share a single [collapse] offset (no scrollBy fighting).
+ *
+ * [onTopBarCollapsePx] is for the Compose AddressBar `graphicsLayer` only — do not
+ * read that state during composition of large subtrees or every scroll frame will jank.
+ */
 @Composable
 fun WebViewHost(
     webView: WebView,
     barHeightPx: Float,
-    topBarCollapsePx: Float = 0f,
+    forceExpanded: Boolean = false,
+    collapseResetKey: Any? = null,
     onTopBarCollapsePx: (Float) -> Unit = {},
     onSwipeBack: () -> Boolean = { false },
     onSwipeForward: () -> Boolean = { false },
@@ -63,10 +73,18 @@ fun WebViewHost(
     var pullOffsetPx by remember { mutableFloatStateOf(0f) }
     var pullReady by remember { mutableStateOf(false) }
     val safeBarHeight = barHeightPx.coerceAtLeast(1f)
-    val collapse = topBarCollapsePx.coerceIn(0f, safeBarHeight)
-    val topBarVisible = collapse < safeBarHeight * 0.35f
-    // Fixed layout size: WebView only translates with the bar (one rigid unit).
-    val webTranslationY = (safeBarHeight - collapse).coerceAtLeast(0f)
+
+    val onCollapseUpdated = rememberUpdatedState(onTopBarCollapsePx)
+    val onSwipeBackUpdated = rememberUpdatedState(onSwipeBack)
+    val onSwipeForwardUpdated = rememberUpdatedState(onSwipeForward)
+    val onPullRefreshUpdated = rememberUpdatedState(onPullRefresh)
+
+    // Stable container ref so resets don't require reading live collapse in composition.
+    val layoutRef = remember { arrayOfNulls<SwipeNavigationLayout>(1) }
+
+    LaunchedEffect(forceExpanded, collapseResetKey) {
+        layoutRef[0]?.forceCollapse(0f)
+    }
 
     Box(modifier = modifier.clipToBounds()) {
         AndroidView(
@@ -76,21 +94,27 @@ fun WebViewHost(
                         ViewGroup.LayoutParams.MATCH_PARENT,
                         ViewGroup.LayoutParams.MATCH_PARENT,
                     )
+                    layoutRef[0] = this
                 }
             },
             update = { container ->
+                layoutRef[0] = container
                 container.barHeightPx = safeBarHeight
-                container.syncCollapseFromUi(collapse)
-                container.topBarVisible = topBarVisible
-                container.onTopBarCollapsePx = onTopBarCollapsePx
-                container.onSwipeBack = onSwipeBack
-                container.onSwipeForward = onSwipeForward
+                container.onTopBarCollapsePx = { onCollapseUpdated.value(it) }
+                container.onSwipeBack = { onSwipeBackUpdated.value() }
+                container.onSwipeForward = { onSwipeForwardUpdated.value() }
                 container.onPullStateChanged = { offsetPx, ready ->
                     pullOffsetPx = offsetPx
                     pullReady = ready
                 }
-                container.onPullRefresh = onPullRefresh
-                if (webView.parent === container) return@AndroidView
+                container.onPullRefresh = { onPullRefreshUpdated.value() }
+                if (forceExpanded) {
+                    container.forceCollapse(0f)
+                }
+                if (webView.parent === container) {
+                    container.applyChromeTranslation()
+                    return@AndroidView
+                }
                 (webView.parent as? ViewGroup)?.removeView(webView)
                 container.removeAllViews()
                 container.addView(
@@ -100,10 +124,9 @@ fun WebViewHost(
                         ViewGroup.LayoutParams.MATCH_PARENT,
                     ),
                 )
+                container.applyChromeTranslation()
             },
-            modifier = Modifier
-                .fillMaxSize()
-                .graphicsLayer { translationY = webTranslationY },
+            modifier = Modifier.fillMaxSize(),
         )
 
         if (pullOffsetPx > 1f) {
@@ -112,7 +135,8 @@ fun WebViewHost(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
                     .align(Alignment.TopCenter)
-                    .graphicsLayer { translationY = webTranslationY }
+                    // Pull only arms when chrome is expanded; sit just under the bar.
+                    .graphicsLayer { translationY = safeBarHeight }
                     .offset { IntOffset(0, (pullOffsetPx * 0.55f).roundToInt()) }
                     .alpha(progress.coerceAtLeast(0.25f))
                     .clip(EeShape.Lg)
@@ -141,16 +165,15 @@ fun WebViewHost(
 }
 
 /**
- * Top chrome collapse synced with page scroll (1:1, no midpoint snap):
- * - Touches go to the WebView first so in-page lists can scroll immediately.
- * - Main-document scroll-down is converted into bar collapse (scroll undone) until
- *   the bar is fully hidden; then the page scrolls normally.
- * - At page top, finger-down expands the bar 1:1; release leaves it where it is.
- * - Mid-page fast fling toward top can still reveal the bar.
+ * Address bar + WebView move as one rigid block via [collapsePx]:
+ * - WebView.translationY = barHeight - collapse
+ * - Compose AddressBar should use graphicsLayer { translationY = -collapse }
+ *
+ * Collapse/expand is driven by touch while the page is at the top (no scrollBy undo).
+ * Once the bar is fully hidden, scroll is handed to the WebView normally.
  */
 private class SwipeNavigationLayout(context: Context) : FrameLayout(context) {
     var barHeightPx: Float = 0f
-    var topBarVisible: Boolean = true
     var onTopBarCollapsePx: (Float) -> Unit = {}
     var onSwipeBack: () -> Boolean = { false }
     var onSwipeForward: () -> Boolean = { false }
@@ -161,9 +184,7 @@ private class SwipeNavigationLayout(context: Context) : FrameLayout(context) {
     private val density = resources.displayMetrics.density
     private val edgeZonePx = 32 * density
     private val triggerDistance = 64 * density
-    /** Finger flicked toward page top (positive yVelocity) on a long page. */
     private val flingRevealVelocity = 900 * density
-    /** Start revealing while still clearly moving — not near a full stop. */
     private val revealWhileMovingPx = 1600 * density
     private val pullStartSlop = touchSlop * 2.5f
     private val pullTriggerDistance = 80 * density
@@ -176,37 +197,20 @@ private class SwipeNavigationLayout(context: Context) : FrameLayout(context) {
     private var collapseAnimator: ValueAnimator? = null
     private var velocityTracker: VelocityTracker? = null
 
-    private var drivingExpand = false
+    private var owningChromeGesture = false
     private var sentCancelToChild = false
     private var edgeBackEligible = false
     private var edgeForwardEligible = false
     private var triggered = false
     private var fingerDown = false
-    private var ignoringScroll = false
 
-    /**
-     * Pull-to-refresh state machine (per finger gesture):
-     *
-     * - Armed only if DOWN began already at page top. Mid-page → top in the same
-     *   gesture stays blocked until the finger lifts and presses again.
-     * - While armed at the expanded top: pull down shows the refresh affordance;
-     *   still holding, swipe up reduces/cancels it; pull down again re-enters —
-     *   no need to lift the finger.
-     * - Expanding a collapsed chrome bar does not by itself arm refresh when the
-     *   gesture started below the top.
-     */
     private var pullArmed = false
     private var pullBlocked = false
     private var innerScrolledDown = false
     private var pulling = false
     private var pullOffset = 0f
-    /** Finger Y relative to down, used so 上滑 can shrink pull without releasing. */
     private var pullDownRawY = 0f
 
-    /**
-     * After a fast fling toward page top: reveal during deceleration (fast→slow),
-     * while residual momentum can still carry the page — not after it nearly stops.
-     */
     private var waitingFlingReveal = false
     private var flingPeakAbsVel = 0f
     private var revealArmedAtMs = 0L
@@ -220,12 +224,24 @@ private class SwipeNavigationLayout(context: Context) : FrameLayout(context) {
 
     private fun currentWebView(): WebView? = getChildAt(0) as? WebView
 
-    fun syncCollapseFromUi(px: Float) {
+    fun forceCollapse(px: Float) {
+        collapseAnimator?.cancel()
+        collapseAnimator = null
+        owningChromeGesture = false
         val height = barHeightPx.coerceAtLeast(1f)
         val next = px.coerceIn(0f, height)
-        if (abs(next - collapsePx) < 0.5f) return
-        if (drivingExpand || collapseAnimator?.isRunning == true) return
+        if (abs(next - collapsePx) < 0.5f) {
+            applyChromeTranslation()
+            return
+        }
         collapsePx = next
+        applyChromeTranslation()
+        onTopBarCollapsePx(next)
+    }
+
+    fun applyChromeTranslation() {
+        val height = barHeightPx.coerceAtLeast(1f)
+        currentWebView()?.translationY = (height - collapsePx).coerceAtLeast(0f)
     }
 
     private fun publishCollapse(px: Float) {
@@ -233,6 +249,7 @@ private class SwipeNavigationLayout(context: Context) : FrameLayout(context) {
         val next = px.coerceIn(0f, height)
         if (abs(next - collapsePx) < 0.5f) return
         collapsePx = next
+        applyChromeTranslation()
         onTopBarCollapsePx(next)
     }
 
@@ -286,7 +303,7 @@ private class SwipeNavigationLayout(context: Context) : FrameLayout(context) {
     }
 
     private fun startFlingReveal(velocityHint: Float) {
-        if (fingerDown || drivingExpand) return
+        if (fingerDown || owningChromeGesture) return
         if (collapsePx <= 0.5f) {
             cancelFlingReveal()
             return
@@ -305,16 +322,17 @@ private class SwipeNavigationLayout(context: Context) : FrameLayout(context) {
 
     private fun expandBarAsPageContinuation(velocityHint: Float) {
         cancelFlingReveal()
-        if (collapsePx <= 0.5f || drivingExpand || fingerDown) return
+        if (collapsePx <= 0.5f || owningChromeGesture || fingerDown) return
         animateCollapseTo(0f, revealDurationForVelocity(velocityHint))
     }
 
     /**
-     * Convert main-document scroll into chrome collapse (1:1) while the bar still has
-     * room. Inner overflow lists that don't change WebView.scrollY are unaffected.
+     * Scroll listener no longer undoes WebView scrolling. It only:
+     * - blocks pull-to-refresh after leaving the top
+     * - keeps the bar fully collapsed once the page has scrolled
+     * - drives fling-to-reveal when returning to the top
      */
     private fun handleWebScroll(scrollY: Int, oldScrollY: Int) {
-        if (ignoringScroll) return
         val dy = scrollY - oldScrollY
         val height = barHeightPx.coerceAtLeast(1f)
         val now = SystemClock.uptimeMillis()
@@ -324,43 +342,19 @@ private class SwipeNavigationLayout(context: Context) : FrameLayout(context) {
         }
         lastScrollAtMs = now
 
-        // Left the absolute top during this press → this gesture may not refresh,
-        // even if the finger later scrolls back to y=0 (mid-page → top case).
         if (fingerDown && scrollY > 1) {
             pullBlocked = true
             if (pulling) resetPull()
         }
 
-        // Scroll down → collapse bar first by undoing that portion of page scroll.
-        if (dy > 0 && collapsePx < height - 0.5f && !drivingExpand) {
-            cancelFlingReveal()
-            val room = height - collapsePx
-            val take = dy.toFloat().coerceAtMost(room)
-            if (take > 0.5f) {
-                setCollapseImmediate(collapsePx + take)
-                val undo = take.roundToInt()
-                if (undo != 0) {
-                    val wv = currentWebView()
-                    if (wv != null) {
-                        ignoringScroll = true
-                        wv.scrollBy(0, -undo)
-                        ignoringScroll = false
-                    }
-                }
-            }
-            return
-        }
-
-        // Already into the page: keep bar fully collapsed.
-        if (dy > 0 && scrollY > 1 && collapsePx < height - 0.5f && !drivingExpand) {
+        // Page moved while chrome still showing — snap bar away (safety net).
+        if (dy > 0 && scrollY > 1 && collapsePx < height - 0.5f && !owningChromeGesture) {
             cancelFlingReveal()
             setCollapseImmediate(height)
             return
         }
 
-        // Absolute top after a fast upward fling: expand as leftover page travel.
-        // Do not auto-expand a partial collapse left intentionally by the finger.
-        if (scrollY <= 1 && dy <= 0 && !drivingExpand && !fingerDown) {
+        if (scrollY <= 1 && dy <= 0 && !owningChromeGesture && !fingerDown) {
             if (waitingFlingReveal || abs(scrollVelocityY) > flingRevealVelocity) {
                 expandBarAsPageContinuation(
                     velocityHint = maxOf(abs(scrollVelocityY), flingRevealVelocity),
@@ -369,7 +363,6 @@ private class SwipeNavigationLayout(context: Context) : FrameLayout(context) {
             return
         }
 
-        // Mid-page: start reveal during fast→slow, while momentum still remains.
         if (waitingFlingReveal && !fingerDown && dy <= 0) {
             val speed = abs(scrollVelocityY)
             if (speed > flingPeakAbsVel) flingPeakAbsVel = speed
@@ -436,8 +429,6 @@ private class SwipeNavigationLayout(context: Context) : FrameLayout(context) {
 
     private fun updatePullFromFinger(totalPullDy: Float) {
         if (totalPullDy <= pullStartSlop) {
-            // Swipe back up far enough: dismiss the affordance but stay armed so a
-            // continued hold can pull down into refresh again without lifting.
             if (pulling) resetPull()
             return
         }
@@ -459,10 +450,6 @@ private class SwipeNavigationLayout(context: Context) : FrameLayout(context) {
         cancel.recycle()
     }
 
-    /**
-     * Re-deliver a DOWN to the WebView after we had cancelled it (e.g. user 上滑
-     * out of pull-to-refresh but keeps the finger down to scroll the page).
-     */
     private fun resumeChildTouch(ev: MotionEvent) {
         if (!sentCancelToChild) return
         sentCancelToChild = false
@@ -476,6 +463,7 @@ private class SwipeNavigationLayout(context: Context) : FrameLayout(context) {
         (child as? WebView)?.setOnScrollChangeListener { _, _, scrollY, _, oldScrollY ->
             handleWebScroll(scrollY, oldScrollY)
         }
+        applyChromeTranslation()
     }
 
     override fun onDetachedFromWindow() {
@@ -499,7 +487,7 @@ private class SwipeNavigationLayout(context: Context) : FrameLayout(context) {
                 lastRawY = ev.rawY
                 pullDownRawY = ev.rawY
                 fingerDown = true
-                drivingExpand = false
+                owningChromeGesture = false
                 sentCancelToChild = false
                 triggered = false
                 edgeBackEligible = downX <= edgeZonePx
@@ -508,9 +496,7 @@ private class SwipeNavigationLayout(context: Context) : FrameLayout(context) {
                 val wv = currentWebView()
                 val atTop = pageAtTop()
                 innerScrolledDown = false
-                // Arm only when the press begins already at page top. Arriving at
-                // top later in this gesture stays blocked until the next DOWN.
-                pullArmed = atTop
+                pullArmed = atTop && collapsePx < 1f
                 pullBlocked = !atTop
                 if (pullArmed && wv != null) {
                     probeInnerScrollAt(wv, ev.x, ev.y)
@@ -526,8 +512,6 @@ private class SwipeNavigationLayout(context: Context) : FrameLayout(context) {
                 val atTop = pageAtTop()
                 val verticalIntent = abs(totalDy) > touchSlop && abs(totalDy) > abs(totalDx) * 1.2f
 
-                // Active pull session: track against the pull anchor so 上滑 shrinks
-                // the indicator and a later 下拉 (still holding) can re-enter.
                 if (pulling) {
                     val pullDy = ev.rawY - pullDownRawY
                     updatePullFromFinger(pullDy)
@@ -535,62 +519,40 @@ private class SwipeNavigationLayout(context: Context) : FrameLayout(context) {
                         cancelChildTouch(ev)
                         return true
                     }
-                    // Pull fully cancelled by 上滑: re-anchor and give the WebView
-                    // the stream back so the user can keep scrolling the page.
                     pullDownRawY = ev.rawY
                     resumeChildTouch(ev)
                 }
 
-                // Expand chrome 1:1 at page top — only when this gesture may still
-                // enter pull-to-refresh. Mid-page → top (pullBlocked) must keep the
-                // WebView touch stream so 往回滑动 can scroll content after the bar
-                // collapses (handleWebScroll), instead of getting stuck on chrome-only.
-                if (!pullBlocked &&
+                // Rigid chrome block: finger moves collapse 1:1 while the bar is
+                // partially visible (or we're expanding it back at page top).
+                // AddressBar + WebView.translationY stay locked — no scrollBy undo.
+                val canDriveChrome = !pullBlocked &&
+                    !pulling &&
                     verticalIntent &&
-                    fingerDy > 0.1f &&
-                    collapsePx > 0.5f &&
-                    atTop
-                ) {
+                    (owningChromeGesture || atTop || collapsePx > 0.5f)
+                val inChromeBand = collapsePx < height - 0.5f ||
+                    (fingerDy > 0.1f && atTop && collapsePx > 0.5f)
+                if (canDriveChrome && inChromeBand) {
                     val next = (collapsePx - fingerDy).coerceIn(0f, height)
-                    setCollapseImmediate(next)
-                    drivingExpand = next > 0.5f
-                    cancelChildTouch(ev)
-                    if (next <= 0.5f) {
-                        drivingExpand = false
-                        pullDownRawY = ev.rawY
+                    if (abs(next - collapsePx) > 0.1f || owningChromeGesture) {
+                        setCollapseImmediate(next)
+                        owningChromeGesture = next in 0.5f..(height - 0.5f)
+                        cancelChildTouch(ev)
+                        if (next >= height - 0.5f && fingerDy < -0.1f) {
+                            // Bar fully tucked — hand the rest of the scroll to the page.
+                            owningChromeGesture = false
+                            resumeChildTouch(ev)
+                            return super.dispatchTouchEvent(ev)
+                        }
+                        if (next <= 0.5f && fingerDy > 0.1f) {
+                            owningChromeGesture = false
+                            pullDownRawY = ev.rawY
+                        }
+                        return true
                     }
-                    return true
-                }
-                if (drivingExpand && !pullBlocked) {
-                    return true
-                }
-                // If we had been driving expand but this gesture is blocked, drop it
-                // so subsequent moves reach the WebView.
-                if (pullBlocked) {
-                    drivingExpand = false
-                }
-
-                // After a pull cancel we may still be holding chrome manually only
-                // while the child has not been resumed; prefer resumeChildTouch above.
-                if (sentCancelToChild &&
-                    !pullBlocked &&
-                    atTop &&
-                    fingerDy < -0.1f &&
-                    collapsePx < height - 0.5f &&
-                    abs(totalDy) > abs(totalDx)
-                ) {
-                    setCollapseImmediate((collapsePx - fingerDy).coerceIn(0f, height))
-                    if (collapsePx >= height - 0.5f) {
-                        // Bar fully hidden: hand scroll back to the page.
-                        resumeChildTouch(ev)
-                    }
-                    return true
                 }
 
                 // Enter pull-to-refresh when armed at the expanded top.
-                // Distance is from pullDownRawY (re-anchored after expand / 上滑 cancel)
-                // so mid-gesture chrome expand does not inflate the pull, and a held
-                // 上滑→下拉 can re-enter without lifting.
                 val fromAnchor = ev.rawY - pullDownRawY
                 if (canPullRefreshNow() &&
                     fromAnchor > pullStartSlop &&
@@ -603,7 +565,6 @@ private class SwipeNavigationLayout(context: Context) : FrameLayout(context) {
                     }
                 }
 
-                // Edge-only horizontal swipe for back/forward.
                 if ((edgeBackEligible || edgeForwardEligible) && !triggered) {
                     if (abs(totalDy) > touchSlop * 2 && abs(totalDy) > abs(totalDx)) {
                         edgeBackEligible = false
@@ -631,8 +592,7 @@ private class SwipeNavigationLayout(context: Context) : FrameLayout(context) {
                 velocityTracker?.recycle()
                 velocityTracker = null
                 fingerDown = false
-                // Leave collapse where the finger left it — no midpoint snap.
-                drivingExpand = false
+                owningChromeGesture = false
                 edgeBackEligible = false
                 edgeForwardEligible = false
                 pullArmed = false
@@ -666,8 +626,8 @@ private class SwipeNavigationLayout(context: Context) : FrameLayout(context) {
                 velocityTracker?.recycle()
                 velocityTracker = null
                 fingerDown = false
+                owningChromeGesture = false
                 cancelFlingReveal()
-                drivingExpand = false
                 edgeBackEligible = false
                 edgeForwardEligible = false
                 pullArmed = false

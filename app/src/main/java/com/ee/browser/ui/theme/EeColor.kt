@@ -40,6 +40,9 @@ data class EeColors(
     val errorContainer: Color,
     val onErrorContainer: Color,
     val scrim: Color,
+    /** Filled tab-count chip when the active tab is private. */
+    val privateTabBadge: Color,
+    val onPrivateTabBadge: Color,
 )
 
 val LightEeColors = EeColors(
@@ -73,6 +76,9 @@ val LightEeColors = EeColors(
     errorContainer = Color(0xFFFFDAD6),
     onErrorContainer = Color(0xFF93000A),
     scrim = Color(0x1F111827),
+    // Cool gray chip on white chrome — readable without looking like a selected control.
+    privateTabBadge = Color(0xFFD1D5DB),
+    onPrivateTabBadge = Color(0xFF374151),
 )
 
 /**
@@ -111,6 +117,9 @@ val DarkEeColors = EeColors(
     errorContainer = Color(0xFF93000A),
     onErrorContainer = Color(0xFFFFDAD6),
     scrim = Color(0x99000000),
+    // Mid gray on near-black chrome — distinct from hairline outlines and soft primary chips.
+    privateTabBadge = Color(0xFF4A4A4A),
+    onPrivateTabBadge = Color(0xFFE0E0E0),
 )
 
 val LocalEeColors = staticCompositionLocalOf { LightEeColors }
@@ -157,4 +166,6 @@ object EeColor {
     val ErrorContainer get() = palette.errorContainer
     val OnErrorContainer get() = palette.onErrorContainer
     val Scrim get() = palette.scrim
+    val PrivateTabBadge get() = palette.privateTabBadge
+    val OnPrivateTabBadge get() = palette.onPrivateTabBadge
 }

@@ -39,6 +39,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.HorizontalDivider
@@ -58,6 +59,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.IntOffset
@@ -100,6 +102,7 @@ import com.ee.browser.ui.components.ErrorPage
 import com.ee.browser.ui.components.ExternalAppSheet
 import com.ee.browser.ui.components.HomeSearchFlyOverlay
 import com.ee.browser.ui.components.OmniboxSuggestPage
+import com.ee.browser.ui.components.SlowLoadHint
 import com.ee.browser.ui.components.SslDisplayState
 import com.ee.browser.ui.components.TabListItem
 import com.ee.browser.ui.components.TabSwitcherDrawer
@@ -923,18 +926,18 @@ private fun BrowserScreenContent(
         return result.tab.id
     }
 
-    /** Back for browse chrome: close ephemeral tabs at their root instead of going Home. */
+    /**
+     * Back for browse chrome. Popup / video-ad child tabs ([Tab.closeOnBack]) always close
+     * on the first Back so one press returns to the opener — their WebView often already has
+     * about:blank or redirect entries, which made in-page goBack consume the first press.
+     */
     fun handleBrowseBack(): Boolean {
         val tab = currentTab
-        if (tab?.closeOnBack == true && !webViewManager.canGoBackInPage()) {
-            closeTab(tab.id)
-            return true
-        }
-        if (webViewManager.goBack()) return true
         if (tab?.closeOnBack == true) {
             closeTab(tab.id)
             return true
         }
+        if (webViewManager.goBack()) return true
         if (!currentState.isHome) {
             webViewManager.goHome(allowReturnToPage = false)
             return true
@@ -1153,7 +1156,6 @@ private fun BrowserScreenContent(
                 .background(EeColor.SurfaceContainerLowest),
         ) {
             val forceExpanded = isEditing || currentState.isHome
-            val collapsePx = if (forceExpanded) 0f else topBarCollapsePx.coerceIn(0f, topBarHeightPx)
             when (overlay) {
                 OverlayPanel.Library -> {
                     BookmarksHistoryPanel(
@@ -1419,7 +1421,8 @@ private fun BrowserScreenContent(
                                 WebViewHost(
                                     webView = webView,
                                     barHeightPx = topBarHeightPx,
-                                    topBarCollapsePx = collapsePx,
+                                    forceExpanded = forceExpanded,
+                                    collapseResetKey = selectedTabId,
                                     onTopBarCollapsePx = { topBarCollapsePx = it },
                                     onSwipeBack = { handleBrowseBack() },
                                     onSwipeForward = { webViewManager.goForward() },
@@ -1433,18 +1436,30 @@ private fun BrowserScreenContent(
                                             .background(EeColor.Background),
                                     )
                                 }
+                                if (currentState.slowLoadHint &&
+                                    (currentState.isLoading || currentState.awaitingFirstPaint)
+                                ) {
+                                    SlowLoadHint(
+                                        onStop = { webViewManager.stopLoading() },
+                                        onReload = { webViewManager.reload() },
+                                        modifier = Modifier.align(Alignment.BottomCenter),
+                                    )
+                                }
                             }
                         }
                     }
 
-                    // Browse address bar overlays content; WebView translates by the same
-                    // amount so layout size never changes (no scrollY feedback jitter).
+                    // Browse address bar overlays content; locked to WebView.translationY
+                    // as one rigid block. Read collapse only inside graphicsLayer so
+                    // scroll frames don't recompose this whole subtree.
                     if (overlay == OverlayPanel.None && !currentState.isHome) {
                         Column(
                             modifier = Modifier
                                 .align(Alignment.TopCenter)
                                 .fillMaxWidth()
-                                .offset { IntOffset(0, -collapsePx.roundToInt()) }
+                                .graphicsLayer {
+                                    translationY = if (forceExpanded) 0f else -topBarCollapsePx
+                                }
                                 .background(EeColor.SurfaceContainerLowest),
                         ) {
                             AddressBar(
@@ -1636,6 +1651,7 @@ private fun BrowserScreenContent(
                         canGoBack = currentState.canGoBack || !currentState.isHome,
                         canGoForward = currentState.canGoForward,
                         tabCount = tabs.size.coerceAtLeast(1),
+                        isPrivateTab = currentTab?.isPrivate == true,
                         onBack = { handleBrowseBack() },
                         onForward = { webViewManager.goForward() },
                         onHome = {

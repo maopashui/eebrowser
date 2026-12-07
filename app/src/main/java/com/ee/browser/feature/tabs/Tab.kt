@@ -14,8 +14,8 @@ data class Tab(
     /** Tab that opened this one (popup / video-ad jump). Not persisted. */
     val openerTabId: String? = null,
     /**
-     * When true, system/back at the root of this tab closes it and returns to
-     * [openerTabId] instead of showing Home — keeps the opener's media intact.
+     * When true, Back closes this tab and returns to [openerTabId] (not Home).
+     * Used for popup / video-ad jumps so one press restores the opener's media.
      */
     val closeOnBack: Boolean = false,
 )

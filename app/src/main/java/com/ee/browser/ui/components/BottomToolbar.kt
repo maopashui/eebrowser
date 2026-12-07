@@ -49,6 +49,7 @@ sealed interface BottomToolbarMode {
         val canGoBack: Boolean,
         val canGoForward: Boolean,
         val tabCount: Int,
+        val isPrivateTab: Boolean = false,
         val onBack: () -> Unit,
         val onForward: () -> Unit,
         val onHome: () -> Unit,
@@ -124,7 +125,11 @@ private fun androidx.compose.foundation.layout.RowScope.BrowseSlots(mode: Bottom
         )
     }
     // Match other toolbar icons: 1.2dp stroke matches 1.35dp on 24vp scaled to 22dp.
+    // Private tab: filled gray chip (light/dark tokens) so incognito is obvious at a glance.
     ToolbarSlot {
+        val private = mode.isPrivateTab
+        val badgeStroke = if (private) EeColor.OnPrivateTabBadge else EeColor.TextMuted
+        val badgeContent = if (private) EeColor.OnPrivateTabBadge else EeColor.TextMuted
         Box(
             modifier = Modifier
                 .size(36.dp)
@@ -140,7 +145,14 @@ private fun androidx.compose.foundation.layout.RowScope.BrowseSlots(mode: Bottom
                     .height(18.dp)
                     .defaultMinSize(minWidth = 18.dp)
                     .widthIn(max = 28.dp)
-                    .border(1.2.dp, EeColor.TextMuted, EeShape.Micro)
+                    .then(
+                        if (private) {
+                            Modifier.background(EeColor.PrivateTabBadge, EeShape.Micro)
+                        } else {
+                            Modifier
+                        },
+                    )
+                    .border(1.2.dp, badgeStroke, EeShape.Micro)
                     .padding(horizontal = 2.dp),
                 contentAlignment = Alignment.Center,
             ) {
@@ -149,7 +161,7 @@ private fun androidx.compose.foundation.layout.RowScope.BrowseSlots(mode: Bottom
                     style = EeTypography.labelSmall.copy(
                         fontSize = 10.sp,
                         lineHeight = 12.sp,
-                        color = EeColor.TextMuted,
+                        color = badgeContent,
                     ),
                     maxLines = 1,
                 )

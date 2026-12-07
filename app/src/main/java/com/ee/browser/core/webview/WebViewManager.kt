@@ -40,6 +40,9 @@ class WebViewManager(
     private val useDesktopUaByTab = mutableMapOf<String, Boolean>()
     private val hiddenOldUrls = mutableMapOf<String, String>()
     private val revealRunnables = mutableMapOf<String, Runnable>()
+    private val slowHintRunnables = mutableMapOf<String, Runnable>()
+    /** Last progress sample used to detect a stalled load ("仍未变化"). */
+    private val lastProgressSample = mutableMapOf<String, Float>()
     /**
      * WebView history indices after which the user visited Home before loading the next page.
      * For example, Home -> Page1 (idx 0) -> Home -> Page2 (idx 1) records marker 0.
@@ -55,12 +58,6 @@ class WebViewManager(
      * Back dismisses Home and reveals that same page (no WebView.goBack()).
      */
     private val homeOverlayReturn = mutableMapOf<String, Boolean>()
-    /**
-     * After a main-frame error we load about:blank to scrub Chromium's error document.
-     * Ignore the resulting navigation callbacks so they don't clear [TabWebState.errorMessage].
-     */
-    private val suppressBlankAfterError = mutableSetOf<String>()
-
     @Volatile
     var activeTabId: String? = null
         private set
@@ -172,8 +169,10 @@ class WebViewManager(
                 isLoading = true,
                 progress = 0f,
                 awaitingFirstPaint = true,
+                slowLoadHint = false,
             )
         }
+        armSlowLoadHint(tabId)
     }
 
     fun applyUserAgent(tabId: String, useDesktopUa: Boolean) {
@@ -361,15 +360,16 @@ class WebViewManager(
     }
 
     fun destroyTab(tabId: String) {
+        cancelSlowLoadHint(tabId)
         val webView = webViews.remove(tabId)
         if (webView != null) {
             cancelPendingReveal(tabId, webView)
         }
         hiddenOldUrls.remove(tabId)
+        lastProgressSample.remove(tabId)
         homeMarkers.remove(tabId)
         activeHomeMarker.remove(tabId)
         homeOverlayReturn.remove(tabId)
-        suppressBlankAfterError.remove(tabId)
         VideoNavHelper.clear(tabId)
         val wasPrivate = states[tabId]?.isPrivate == true
         states.remove(tabId)
@@ -389,10 +389,11 @@ class WebViewManager(
         }
     }
 
-    /** True when the active WebView has in-page history to go back to. */
+    /** True when the active WebView has a non-blank history entry to go back to. */
     fun canGoBackInPage(): Boolean {
         val tabId = activeTabId ?: return false
-        return webViews[tabId]?.canGoBack() == true
+        val webView = webViews[tabId] ?: return false
+        return hasHistorySkippingBlanks(webView, forward = false)
     }
 
     fun destroyAll() {
@@ -408,7 +409,6 @@ class WebViewManager(
         val recoveringFromError = !states[tabId]?.errorMessage.isNullOrBlank()
         val webView = obtainWebView(tabId, isPrivate)
         cancelPendingReveal(tabId, webView)
-        suppressBlankAfterError.remove(tabId)
         val shouldMask = wasHome || nightModeController.pageNightEnabled || recoveringFromError
         if (shouldMask) {
             // Physically hide WebView before it re-attaches / commits so Chromium never blits
@@ -438,8 +438,10 @@ class WebViewManager(
                 isLoading = true,
                 progress = 0f,
                 awaitingFirstPaint = shouldMask,
+                slowLoadHint = false,
             )
         }
+        armSlowLoadHint(tabId)
         webView.loadUrl(target)
     }
 
@@ -495,26 +497,38 @@ class WebViewManager(
             }
 
             // Currently on a web page: if stepping back crosses a Home marker, show Home first.
-            if (webView.canGoBack()) {
-                val prevIdx = webView.copyBackForwardList().currentIndex - 1
-                if (homeMarkers[tabId]?.contains(prevIdx) == true) {
-                    activeHomeMarker[tabId] = prevIdx
-                    homeOverlayReturn.remove(tabId)
-                    goHomeInternal(tabId, canGoBack = true, canGoForward = true)
-                    return true
-                }
-                revealWebViewNow(tabId)
-                webView.goBack()
-                updateState(tabId) {
-                    it.copy(
-                        canGoBack = webView.canGoBack(),
-                        canGoForward = webView.canGoForward(),
-                        errorMessage = null,
-                    )
-                }
+            val backStep = historyStepSkippingBlanks(webView, forward = false) ?: return false
+            val prevIdx = webView.copyBackForwardList().currentIndex - 1
+            if (homeMarkers[tabId]?.contains(prevIdx) == true) {
+                activeHomeMarker[tabId] = prevIdx
+                homeOverlayReturn.remove(tabId)
+                goHomeInternal(tabId, canGoBack = true, canGoForward = true)
                 return true
             }
-            return false
+            // Keep WebView hidden until the restored document commits; Chromium error
+            // documents stay covered by Compose ErrorPage instead of flashing English UI.
+            webViews[tabId]?.let { view ->
+                cancelPendingReveal(tabId, view)
+                view.visibility = View.INVISIBLE
+            }
+            updateState(tabId) {
+                it.copy(
+                    errorMessage = null,
+                    awaitingFirstPaint = true,
+                    isLoading = true,
+                    progress = 0f,
+                    slowLoadHint = false,
+                )
+            }
+            armSlowLoadHint(tabId)
+            webView.goBackOrForward(backStep)
+            updateState(tabId) {
+                it.copy(
+                    canGoBack = hasHistorySkippingBlanks(webView, forward = false),
+                    canGoForward = hasHistorySkippingBlanks(webView, forward = true),
+                )
+            }
+            return true
         }
 
         // Forward from an intermediate Home screen returns to the page after the marker.
@@ -530,7 +544,7 @@ class WebViewManager(
                     url = currentUrl,
                     title = currentTitle,
                     canGoBack = true,
-                    canGoForward = webView.canGoForward(),
+                    canGoForward = hasHistorySkippingBlanks(webView, forward = true),
                     errorMessage = null,
                     awaitingFirstPaint = false,
                 )
@@ -538,14 +552,26 @@ class WebViewManager(
             return true
         }
 
-        if (!webView.canGoForward()) return false
-        revealWebViewNow(tabId)
-        webView.goForward()
+        val forwardStep = historyStepSkippingBlanks(webView, forward = true) ?: return false
+        webViews[tabId]?.let { view ->
+            cancelPendingReveal(tabId, view)
+            view.visibility = View.INVISIBLE
+        }
         updateState(tabId) {
             it.copy(
-                canGoBack = webView.canGoBack(),
-                canGoForward = webView.canGoForward(),
                 errorMessage = null,
+                awaitingFirstPaint = true,
+                isLoading = true,
+                progress = 0f,
+                slowLoadHint = false,
+            )
+        }
+        armSlowLoadHint(tabId)
+        webView.goBackOrForward(forwardStep)
+        updateState(tabId) {
+            it.copy(
+                canGoBack = hasHistorySkippingBlanks(webView, forward = false),
+                canGoForward = hasHistorySkippingBlanks(webView, forward = true),
             )
         }
         return true
@@ -555,7 +581,6 @@ class WebViewManager(
         val tabId = activeTabId ?: return
         val webView = webViews[tabId] ?: return
         val recoveringFromError = !states[tabId]?.errorMessage.isNullOrBlank()
-        suppressBlankAfterError.remove(tabId)
         cancelPendingReveal(tabId, webView)
         if (recoveringFromError || nightModeController.pageNightEnabled) {
             hiddenOldUrls[tabId] = webView.url.orEmpty()
@@ -566,21 +591,28 @@ class WebViewManager(
                     isLoading = true,
                     progress = 0f,
                     awaitingFirstPaint = true,
+                    slowLoadHint = false,
                     title = if (recoveringFromError) it.url else it.title,
                 )
             }
         } else {
             revealWebViewNow(tabId)
-            updateState(tabId) { it.copy(errorMessage = null, isLoading = true) }
+            updateState(tabId) {
+                it.copy(errorMessage = null, isLoading = true, slowLoadHint = false)
+            }
         }
+        armSlowLoadHint(tabId)
         webView.reload()
     }
 
     override fun stopLoading() {
         val tabId = activeTabId ?: return
+        cancelSlowLoadHint(tabId)
         webViews[tabId]?.stopLoading()
         revealWebViewNow(tabId)
-        updateState(tabId) { it.copy(isLoading = false, awaitingFirstPaint = false) }
+        updateState(tabId) {
+            it.copy(isLoading = false, awaitingFirstPaint = false, slowLoadHint = false)
+        }
     }
 
     override fun goHome(allowReturnToPage: Boolean) {
@@ -599,6 +631,7 @@ class WebViewManager(
     }
 
     private fun goHomeInternal(tabId: String, canGoBack: Boolean, canGoForward: Boolean) {
+        cancelSlowLoadHint(tabId)
         webViews[tabId]?.let { view ->
             cancelPendingReveal(tabId, view)
             view.stopLoading()
@@ -606,6 +639,7 @@ class WebViewManager(
             view.visibility = View.INVISIBLE
         }
         hiddenOldUrls.remove(tabId)
+        lastProgressSample.remove(tabId)
         updateState(tabId) {
             it.copy(
                 isHome = true,
@@ -616,6 +650,7 @@ class WebViewManager(
                 errorMessage = null,
                 sslState = SslState.None,
                 awaitingFirstPaint = false,
+                slowLoadHint = false,
                 canGoBack = canGoBack,
                 canGoForward = canGoForward,
             )
@@ -632,6 +667,10 @@ class WebViewManager(
             hiddenOldUrls.remove(tabId)
             webView.visibility = View.VISIBLE
             updateState(tabId) { it.copy(awaitingFirstPaint = false) }
+            // Page painted; if load already finished, drop the tip.
+            if (states[tabId]?.isLoading != true) {
+                clearSlowLoadHint(tabId)
+            }
         }
         revealRunnables[tabId] = runnable
         webView.postDelayed(runnable, delayMs)
@@ -650,31 +689,50 @@ class WebViewManager(
         revealRunnables.remove(tabId)?.let { webView.removeCallbacks(it) }
     }
 
+    /**
+     * After [SLOW_LOAD_HINT_MS] with no finish and no progress movement, show a light tip.
+     * Progress bumps re-arm the timer so a slowly advancing page stays quiet.
+     */
+    private fun armSlowLoadHint(tabId: String) {
+        cancelSlowLoadHint(tabId)
+        lastProgressSample[tabId] = states[tabId]?.progress ?: 0f
+        val webView = webViews[tabId] ?: return
+        val runnable = Runnable {
+            slowHintRunnables.remove(tabId)
+            val state = states[tabId] ?: return@Runnable
+            if (state.isHome) return@Runnable
+            if (!state.isLoading && !state.awaitingFirstPaint) return@Runnable
+            updateState(tabId) { it.copy(slowLoadHint = true) }
+        }
+        slowHintRunnables[tabId] = runnable
+        webView.postDelayed(runnable, SLOW_LOAD_HINT_MS)
+    }
+
+    private fun cancelSlowLoadHint(tabId: String) {
+        val webView = webViews[tabId]
+        slowHintRunnables.remove(tabId)?.let { webView?.removeCallbacks(it) }
+    }
+
+    private fun clearSlowLoadHint(tabId: String) {
+        cancelSlowLoadHint(tabId)
+        lastProgressSample.remove(tabId)
+        if (states[tabId]?.slowLoadHint == true) {
+            updateState(tabId) { it.copy(slowLoadHint = false) }
+        }
+    }
+
+    companion object {
+        private const val SLOW_LOAD_HINT_MS = 3_500L
+    }
+
     private fun handleEvent(event: WebViewEvent) {
         // Ignore stale async WebView callbacks (e.g. PageFinished after stopLoading())
         // once the tab has explicitly navigated back to Home.
         if (states[event.tabId]?.isHome == true) return
 
-        val eventUrl = when (event) {
-            is WebViewEvent.PageStarted -> event.url
-            is WebViewEvent.PageCommitVisible -> event.url
-            is WebViewEvent.PageFinished -> event.url
-            is WebViewEvent.Error -> event.url
-            else -> null
-        }
-        if (
-            eventUrl != null &&
-            isBlankNavigation(eventUrl) &&
-            event.tabId in suppressBlankAfterError
-        ) {
-            if (event is WebViewEvent.PageFinished || event is WebViewEvent.Error) {
-                suppressBlankAfterError.remove(event.tabId)
-            }
-            return
-        }
-
         when (event) {
             is WebViewEvent.PageStarted -> {
+                // about:blank is skipped in navigateHistory / PageFinished; ignore callbacks here.
                 if (isBlankNavigation(event.url)) return
                 val previous = states[event.tabId]
                 val recoveringFromError = !previous?.errorMessage.isNullOrBlank()
@@ -696,6 +754,7 @@ class WebViewManager(
                         errorMessage = null,
                         isHome = false,
                         awaitingFirstPaint = it.awaitingFirstPaint || shouldMask,
+                        slowLoadHint = false,
                         title = when {
                             recoveringFromError -> event.url
                             ChromiumErrorTitles.isErrorDocumentTitle(it.title) -> event.url
@@ -703,6 +762,7 @@ class WebViewManager(
                         },
                     )
                 }
+                armSlowLoadHint(event.tabId)
             }
             is WebViewEvent.PageCommitVisible -> {
                 if (isBlankNavigation(event.url)) return
@@ -713,35 +773,38 @@ class WebViewManager(
                 }
             }
             is WebViewEvent.PageFinished -> {
-                if (isBlankNavigation(event.url)) return
+                if (isBlankNavigation(event.url)) {
+                    skipBlankHistoryEntry(event.tabId)
+                    return
+                }
+                val webView = webViews[event.tabId]
                 val hasError = !states[event.tabId]?.errorMessage.isNullOrBlank()
                 val chromiumErrorTitle = ChromiumErrorTitles.isErrorDocumentTitle(event.title)
                 if (hasError || chromiumErrorTitle) {
                     // Chromium finished its error document (or history restored it) —
                     // keep Compose ErrorPage; never reveal the native page / English title.
-                    webViews[event.tabId]?.let { view ->
+                    // Do NOT load about:blank here: it pollutes back-forward history and
+                    // causes a blank page when the user continues browsing then presses Back.
+                    webView?.let { view ->
                         cancelPendingReveal(event.tabId, view)
                         view.visibility = View.INVISIBLE
-                        if (!hasError) {
-                            suppressBlankAfterError.add(event.tabId)
-                            runCatching {
-                                view.stopLoading()
-                                view.loadUrl("about:blank")
-                            }
-                        }
                     }
+                    clearSlowLoadHint(event.tabId)
                     updateState(event.tabId) {
                         it.copy(
                             url = event.url.ifBlank { it.url },
                             isLoading = false,
                             progress = 1f,
-                            canGoBack = event.canGoBack,
-                            canGoForward = event.canGoForward,
+                            canGoBack = webView?.let { hasHistorySkippingBlanks(it, forward = false) }
+                                ?: event.canGoBack,
+                            canGoForward = webView?.let { hasHistorySkippingBlanks(it, forward = true) }
+                                ?: event.canGoForward,
                             title = EeStr.value.pageLoadFailedTitle,
                             errorMessage = it.errorMessage
                                 ?: EeStr.value.pageLoadFailedMessage,
                             isHome = false,
                             awaitingFirstPaint = true,
+                            slowLoadHint = false,
                         )
                     }
                     return
@@ -751,24 +814,42 @@ class WebViewManager(
                     scheduleRevealWebView(event.tabId, delayMs = 40L)
                 }
                 val safeTitle = sanitizePageTitle(event.title, event.url)
+                clearSlowLoadHint(event.tabId)
                 updateState(event.tabId) {
                     it.copy(
                         url = event.url,
                         title = safeTitle,
                         isLoading = false,
                         progress = 1f,
-                        canGoBack = event.canGoBack,
-                        canGoForward = event.canGoForward,
+                        canGoBack = webView?.let { hasHistorySkippingBlanks(it, forward = false) }
+                            ?: event.canGoBack,
+                        canGoForward = webView?.let { hasHistorySkippingBlanks(it, forward = true) }
+                            ?: event.canGoForward,
                         sslState = event.sslState,
                         isHome = false,
+                        slowLoadHint = false,
                     )
                 }
             }
-            is WebViewEvent.Progress -> updateState(event.tabId) {
-                if (!it.errorMessage.isNullOrBlank()) {
-                    it.copy(progress = event.progress)
-                } else {
-                    it.copy(progress = event.progress, isLoading = event.isLoading)
+            is WebViewEvent.Progress -> {
+                val tabId = event.tabId
+                val previous = lastProgressSample[tabId] ?: -1f
+                // Meaningful progress advance resets the "no change" timer.
+                if (event.isLoading && event.progress - previous >= 0.05f) {
+                    lastProgressSample[tabId] = event.progress
+                    if (states[tabId]?.slowLoadHint != true) {
+                        armSlowLoadHint(tabId)
+                    }
+                }
+                updateState(tabId) {
+                    if (!it.errorMessage.isNullOrBlank()) {
+                        it.copy(progress = event.progress)
+                    } else {
+                        it.copy(progress = event.progress, isLoading = event.isLoading)
+                    }
+                }
+                if (!event.isLoading && states[tabId]?.awaitingFirstPaint != true) {
+                    clearSlowLoadHint(tabId)
                 }
             }
             is WebViewEvent.TitleChanged -> updateState(event.tabId) {
@@ -781,8 +862,16 @@ class WebViewManager(
                     else -> it.copy(title = event.title)
                 }
             }
-            is WebViewEvent.NavigationCapability -> updateState(event.tabId) {
-                it.copy(canGoBack = event.canGoBack, canGoForward = event.canGoForward)
+            is WebViewEvent.NavigationCapability -> {
+                val webView = webViews[event.tabId]
+                updateState(event.tabId) {
+                    it.copy(
+                        canGoBack = webView?.let { view -> hasHistorySkippingBlanks(view, forward = false) }
+                            ?: event.canGoBack,
+                        canGoForward = webView?.let { view -> hasHistorySkippingBlanks(view, forward = true) }
+                            ?: event.canGoForward,
+                    )
+                }
             }
             is WebViewEvent.SslChanged -> updateState(event.tabId) {
                 it.copy(sslState = event.sslState)
@@ -792,14 +881,13 @@ class WebViewManager(
                 if (webView != null) {
                     cancelPendingReveal(event.tabId, webView)
                     webView.visibility = View.INVISIBLE
-                    // Scrub Chromium's built-in error HTML so a later retry never flashes it.
-                    suppressBlankAfterError.add(event.tabId)
-                    runCatching {
-                        webView.stopLoading()
-                        webView.loadUrl("about:blank")
-                    }
+                    // Stop further subresource noise; keep the failed URL in history so Back
+                    // returns to a real page (not about:blank). Compose ErrorPage covers the
+                    // Chromium error document; loadUrl/reload already mask until first paint.
+                    runCatching { webView.stopLoading() }
                 }
                 val failUrl = event.url.ifBlank { states[event.tabId]?.url.orEmpty() }
+                clearSlowLoadHint(event.tabId)
                 updateState(event.tabId) {
                     it.copy(
                         isLoading = false,
@@ -808,7 +896,12 @@ class WebViewManager(
                         title = EeStr.value.pageLoadFailedTitle,
                         isHome = false,
                         awaitingFirstPaint = true,
+                        slowLoadHint = false,
                         progress = 1f,
+                        canGoBack = webView?.let { hasHistorySkippingBlanks(it, forward = false) }
+                            ?: it.canGoBack,
+                        canGoForward = webView?.let { hasHistorySkippingBlanks(it, forward = true) }
+                            ?: it.canGoForward,
                     )
                 }
             }
@@ -825,6 +918,43 @@ class WebViewManager(
                 }
                 sink(event.pageUrl, event.icon)
             }
+        }
+    }
+
+    /**
+     * Steps for [WebView.goBackOrForward], skipping about:blank entries left by older
+     * error-scrubbing or tab teardown. Null when no non-blank entry exists in that direction.
+     */
+    private fun historyStepSkippingBlanks(webView: WebView, forward: Boolean): Int? {
+        val list = webView.copyBackForwardList()
+        val current = list.currentIndex
+        if (current < 0 || list.size <= 0) return null
+        val delta = if (forward) 1 else -1
+        var idx = current + delta
+        while (idx in 0 until list.size) {
+            val url = list.getItemAtIndex(idx)?.url.orEmpty()
+            if (!isBlankNavigation(url)) return idx - current
+            idx += delta
+        }
+        return null
+    }
+
+    private fun hasHistorySkippingBlanks(webView: WebView, forward: Boolean): Boolean =
+        historyStepSkippingBlanks(webView, forward) != null
+
+    private val skippingBlankTabs = mutableSetOf<String>()
+
+    /** If history restores onto about:blank, jump to the nearest real page. */
+    private fun skipBlankHistoryEntry(tabId: String) {
+        if (!skippingBlankTabs.add(tabId)) return
+        try {
+            val webView = webViews[tabId] ?: return
+            val step = historyStepSkippingBlanks(webView, forward = false)
+                ?: historyStepSkippingBlanks(webView, forward = true)
+                ?: return
+            webView.goBackOrForward(step)
+        } finally {
+            skippingBlankTabs.remove(tabId)
         }
     }
 
