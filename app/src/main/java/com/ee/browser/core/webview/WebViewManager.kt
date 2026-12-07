@@ -14,6 +14,8 @@ import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebSettings
 import android.webkit.WebView
+import com.ee.browser.core.common.TabTitles
+import com.ee.browser.core.common.UrlUtils
 import com.ee.browser.core.navigation.BrowserController
 import com.ee.browser.core.navigation.UrlRouter
 import com.ee.browser.core.security.SslState
@@ -622,7 +624,7 @@ class WebViewManager(
 
         val webView = webViews[tabId]
         val url = webView?.url.orEmpty()
-        val hasPage = url.isNotBlank() && url != "about:blank"
+        val hasPage = UrlUtils.isRealPageUrl(url)
         // Home button: Back can restore this page. Back-to-home fallback: terminal Home (exit next).
         val canReturn = allowReturnToPage && hasPage
         homeOverlayReturn[tabId] = canReturn
@@ -644,7 +646,7 @@ class WebViewManager(
             it.copy(
                 isHome = true,
                 url = "",
-                title = if (it.isPrivate) "无痕标签页" else "主页",
+                title = TabTitles.home(it.isPrivate),
                 progress = 0f,
                 isLoading = false,
                 errorMessage = null,
@@ -958,8 +960,7 @@ class WebViewManager(
         }
     }
 
-    private fun isBlankNavigation(url: String): Boolean =
-        url.isBlank() || url == "about:blank" || url.startsWith("about:blank?")
+    private fun isBlankNavigation(url: String): Boolean = UrlUtils.isBlankNavigation(url)
 
     private fun sanitizePageTitle(title: String, url: String): String {
         val trimmed = title.trim()

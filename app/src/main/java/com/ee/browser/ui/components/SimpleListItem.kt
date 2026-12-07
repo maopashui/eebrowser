@@ -23,6 +23,7 @@ fun SimpleListItem(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     meta: String? = null,
+    leading: (@Composable () -> Unit)? = null,
     onTrailingClick: (() -> Unit)? = null,
     trailingContentDescription: String = "删除",
 ) {
@@ -34,6 +35,9 @@ fun SimpleListItem(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(EeSpacing.Sm),
     ) {
+        if (leading != null) {
+            leading()
+        }
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = title.ifBlank { subtitle },

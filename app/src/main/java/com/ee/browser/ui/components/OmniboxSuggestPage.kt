@@ -71,7 +71,7 @@ fun buildOmniboxSuggestions(
         .map {
             OmniboxSuggestion(
                 id = "bm:${it.id}",
-                title = it.title.ifBlank { it.url },
+                title = com.ee.browser.core.common.UrlUtils.displayTitle(it.title, it.url),
                 url = it.url,
                 kind = OmniboxSuggestionKind.Bookmark,
             )
@@ -87,7 +87,7 @@ fun buildOmniboxSuggestions(
         .map {
             OmniboxSuggestion(
                 id = "hi:${it.id}",
-                title = it.title.ifBlank { it.url },
+                title = com.ee.browser.core.common.UrlUtils.displayTitle(it.title, it.url),
                 url = it.url,
                 kind = OmniboxSuggestionKind.History,
             )

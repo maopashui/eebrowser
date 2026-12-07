@@ -30,6 +30,32 @@ fun BrowserDialog(
     onConfirm: () -> Unit,
     onDismiss: () -> Unit,
 ) {
+    BrowserConfirmDialog(
+        title = title,
+        confirmText = confirmText,
+        dismissText = dismissText,
+        confirmDestructive = confirmDestructive,
+        onConfirm = onConfirm,
+        onDismiss = onDismiss,
+    ) {
+        Text(
+            text = message,
+            style = EeTypography.bodyMedium.copy(color = EeColor.TextMuted),
+        )
+    }
+}
+
+/** Confirm/cancel chrome with custom body (checkboxes, fields, etc.). */
+@Composable
+fun BrowserConfirmDialog(
+    title: String,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit,
+    confirmText: String = LocalEeStrings.current.confirm,
+    dismissText: String = LocalEeStrings.current.cancel,
+    confirmDestructive: Boolean = false,
+    content: @Composable () -> Unit,
+) {
     BrowserDialog(
         title = title,
         onDismiss = onDismiss,
@@ -51,12 +77,8 @@ fun BrowserDialog(
                 )
             }
         },
-    ) {
-        Text(
-            text = message,
-            style = EeTypography.bodyMedium.copy(color = EeColor.TextMuted),
-        )
-    }
+        content = content,
+    )
 }
 
 @Composable

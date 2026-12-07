@@ -1,5 +1,8 @@
 package com.ee.browser.feature.tabs
 
+import com.ee.browser.core.common.TabTitles
+import com.ee.browser.core.common.UrlUtils
+
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -60,7 +63,7 @@ class TabManager(
             id = nextId(private),
             title = title ?: when {
                 closeOnBack -> "打开的页面"
-                private -> "无痕标签页"
+                private -> TabTitles.PRIVATE_HOME
                 else -> "新标签页"
             },
             isPrivate = private,
@@ -156,7 +159,9 @@ class TabManager(
         val restored = session.tabs.map {
             Tab(
                 id = it.id,
-                title = it.title.ifBlank { if (it.isHome) "主页" else it.url },
+                title = it.title.ifBlank {
+                    if (it.isHome) TabTitles.HOME else UrlUtils.displayTitle(it.title, it.url)
+                },
                 url = it.url,
                 isPrivate = false,
                 isHome = it.isHome || it.url.isBlank(),
@@ -199,7 +204,7 @@ class TabManager(
     }
 
     private fun newHomeTab(): Tab =
-        Tab(id = nextId(private = false), title = "主页", isHome = true)
+        Tab(id = nextId(private = false), title = TabTitles.HOME, isHome = true)
 
     private fun nextId(private: Boolean): String {
         val n = seq.getAndIncrement()

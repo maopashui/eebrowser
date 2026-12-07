@@ -38,13 +38,16 @@ import com.ee.browser.data.db.entity.HistoryEntity
 import com.ee.browser.feature.search.SearchEngine
 import com.ee.browser.ui.components.ApkActionsSheet
 import com.ee.browser.ui.components.BookmarkEditDialog
+import com.ee.browser.ui.components.BottomDrawerScaffold
 import com.ee.browser.ui.components.BrowserCheckRow
+import com.ee.browser.ui.components.BrowserConfirmDialog
 import com.ee.browser.ui.components.BrowserDialog
 import com.ee.browser.ui.components.BrowserDialogAction
 import com.ee.browser.ui.components.BrowserIconButton
 import com.ee.browser.ui.components.BrowserPanelScaffold
 import com.ee.browser.ui.components.BrowserTextField
 import com.ee.browser.ui.components.EmptyState
+import com.ee.browser.ui.components.SheetActionRow
 import com.ee.browser.ui.components.SimpleListItem
 import com.ee.browser.ui.theme.EeColor
 import com.ee.browser.ui.theme.EeIcons
@@ -243,6 +246,8 @@ fun DownloadsPanel(
             },
         ) {
             Column(modifier = Modifier.fillMaxSize()) {
+                // Sheets live in the content area only — same pattern as WebContextMenu
+                // above BottomToolbar — so the downloads chrome stays visible underneath.
                 Box(modifier = Modifier.weight(1f)) {
                     if (downloads.isEmpty()) {
                         EmptyState(title = str.noDownloads, subtitle = str.noDownloadsHint)
@@ -277,160 +282,158 @@ fun DownloadsPanel(
                             }
                         }
                     }
-                }
 
-                HorizontalDivider(thickness = EeSpacing.ThinBorder, color = EeColor.Hairline)
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(EeColor.SurfaceContainerLowest)
-                        .windowInsetsPadding(WindowInsets.navigationBars)
-                        .height(EeSpacing.BottomToolbarHeight)
-                        .padding(horizontal = EeSpacing.Lg),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    if (batchMode) {
-                        val allSelected = downloads.isNotEmpty() && selectedIds.size == downloads.size
-                        Text(
-                            text = if (allSelected) str.deselectAll else str.selectAll,
-                            style = EeTypography.labelLarge.copy(color = EeColor.TextMuted),
-                            modifier = Modifier
-                                .clickable {
-                                    selectedIds = if (allSelected) {
-                                        emptySet()
-                                    } else {
-                                        downloads.map { it.id }.toSet()
-                                    }
-                                }
-                                .padding(EeSpacing.Sm),
+                    actionTarget?.let { target ->
+                        DownloadActionsSheet(
+                            item = target,
+                            isApk = isApk(target),
+                            onDismiss = { actionTarget = null },
+                            onRedownload = {
+                                actionTarget = null
+                                onRedownload(target)
+                            },
+                            onCopyUrl = {
+                                actionTarget = null
+                                onCopyUrl(target)
+                            },
+                            onShare = {
+                                actionTarget = null
+                                onShare(target)
+                            },
+                            onRename = {
+                                actionTarget = null
+                                renameTarget = target
+                            },
+                            onInstall = {
+                                actionTarget = null
+                                onInstallApk(target)
+                            },
+                            onOpenExternal = {
+                                actionTarget = null
+                                onOpen(target)
+                            },
+                            onDeleteFile = {
+                                actionTarget = null
+                                deleteAlsoLocalFile = true
+                                deleteTarget = target
+                            },
                         )
-                        Text(
-                            text = "${str.delete} (${selectedIds.size})",
-                            style = EeTypography.labelLarge.copy(
-                                color = if (selectedIds.isNotEmpty()) EeColor.Error else EeColor.TextMuted.copy(alpha = 0.4f),
-                            ),
-                            modifier = Modifier
-                                .clickable(enabled = selectedIds.isNotEmpty()) {
-                                    batchAlsoDeleteFiles = true
-                                    confirmBatchDelete = true
-                                }
-                                .padding(EeSpacing.Sm),
-                        )
-                        Text(
-                            text = str.done,
-                            style = EeTypography.labelLarge.copy(color = EeColor.TextPrimary),
-                            modifier = Modifier
-                                .clickable {
-                                    batchMode = false
-                                    selectedIds = emptySet()
-                                }
-                                .padding(EeSpacing.Sm),
-                        )
-                    } else {
-                        Text(
-                            text = str.batchEdit,
-                            style = EeTypography.labelLarge.copy(
-                                color = if (downloads.isNotEmpty()) EeColor.TextMuted else EeColor.TextMuted.copy(alpha = 0.4f),
-                            ),
-                            modifier = Modifier
-                                .clickable(enabled = downloads.isNotEmpty()) {
-                                    batchMode = true
-                                    selectedIds = emptySet()
-                                }
-                                .padding(EeSpacing.Sm),
-                        )
-                        Text(
-                            text = str.newDownload,
-                            style = EeTypography.labelLarge.copy(color = EeColor.TextPrimary),
-                            modifier = Modifier
-                                .clickable { showNewDialog = true }
-                                .padding(EeSpacing.Sm),
+                    }
+
+                    apkTarget?.let { target ->
+                        ApkActionsSheet(
+                            fileName = target.fileName,
+                            onDismiss = { apkTarget = null },
+                            onInstall = {
+                                apkTarget = null
+                                onInstallApk(target)
+                            },
+                            onOpenExternal = {
+                                apkTarget = null
+                                onOpen(target)
+                            },
                         )
                     }
                 }
+
+                HorizontalDivider(thickness = EeSpacing.ThinBorder, color = EeColor.Hairline)
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(EeColor.SurfaceContainerLowest)
+                        .windowInsetsPadding(WindowInsets.navigationBars),
+                ) {
+                    // Same horizontal inset + bodyMedium as SheetActionRow so labels
+                    // line up with the download-details drawer above.
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(EeSpacing.BottomToolbarHeight),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        if (batchMode) {
+                            val allSelected = downloads.isNotEmpty() && selectedIds.size == downloads.size
+                            Text(
+                                text = if (allSelected) str.deselectAll else str.selectAll,
+                                style = EeTypography.bodyMedium.copy(color = EeColor.TextMuted),
+                                modifier = Modifier
+                                    .clickable {
+                                        selectedIds = if (allSelected) {
+                                            emptySet()
+                                        } else {
+                                            downloads.map { it.id }.toSet()
+                                        }
+                                    }
+                                    .padding(horizontal = EeSpacing.Lg),
+                            )
+                            Text(
+                                text = "${str.delete} (${selectedIds.size})",
+                                style = EeTypography.bodyMedium.copy(
+                                    color = if (selectedIds.isNotEmpty()) {
+                                        EeColor.Error
+                                    } else {
+                                        EeColor.TextMuted.copy(alpha = 0.4f)
+                                    },
+                                ),
+                                modifier = Modifier
+                                    .clickable(enabled = selectedIds.isNotEmpty()) {
+                                        batchAlsoDeleteFiles = true
+                                        confirmBatchDelete = true
+                                    }
+                                    .padding(horizontal = EeSpacing.Lg),
+                            )
+                            Text(
+                                text = str.done,
+                                style = EeTypography.bodyMedium.copy(color = EeColor.TextPrimary),
+                                modifier = Modifier
+                                    .clickable {
+                                        batchMode = false
+                                        selectedIds = emptySet()
+                                    }
+                                    .padding(horizontal = EeSpacing.Lg),
+                            )
+                        } else {
+                            Text(
+                                text = str.batchEdit,
+                                style = EeTypography.bodyMedium.copy(
+                                    color = if (downloads.isNotEmpty()) {
+                                        EeColor.TextMuted
+                                    } else {
+                                        EeColor.TextMuted.copy(alpha = 0.4f)
+                                    },
+                                ),
+                                modifier = Modifier
+                                    .clickable(enabled = downloads.isNotEmpty()) {
+                                        batchMode = true
+                                        selectedIds = emptySet()
+                                    }
+                                    .padding(horizontal = EeSpacing.Lg),
+                            )
+                            Text(
+                                text = str.newDownload,
+                                style = EeTypography.bodyMedium.copy(color = EeColor.TextPrimary),
+                                modifier = Modifier
+                                    .clickable { showNewDialog = true }
+                                    .padding(horizontal = EeSpacing.Lg),
+                            )
+                        }
+                    }
+                }
             }
-        }
-
-        actionTarget?.let { target ->
-            DownloadActionsSheet(
-                item = target,
-                isApk = isApk(target),
-                onDismiss = { actionTarget = null },
-                onRedownload = {
-                    actionTarget = null
-                    onRedownload(target)
-                },
-                onCopyUrl = {
-                    actionTarget = null
-                    onCopyUrl(target)
-                },
-                onShare = {
-                    actionTarget = null
-                    onShare(target)
-                },
-                onRename = {
-                    actionTarget = null
-                    renameTarget = target
-                },
-                onInstall = {
-                    actionTarget = null
-                    onInstallApk(target)
-                },
-                onOpenExternal = {
-                    actionTarget = null
-                    onOpen(target)
-                },
-                onDeleteFile = {
-                    actionTarget = null
-                    deleteAlsoLocalFile = true
-                    deleteTarget = target
-                },
-            )
-        }
-
-        apkTarget?.let { target ->
-            ApkActionsSheet(
-                fileName = target.fileName,
-                onDismiss = { apkTarget = null },
-                onInstall = {
-                    apkTarget = null
-                    onInstallApk(target)
-                },
-                onOpenExternal = {
-                    apkTarget = null
-                    onOpen(target)
-                },
-            )
         }
     }
 
     renameTarget?.let { target ->
         var draft by remember(target.id) { mutableStateOf(target.fileName) }
-        BrowserDialog(
+        BrowserConfirmDialog(
             title = str.rename,
+            confirmText = str.save,
             onDismiss = { renameTarget = null },
-            actions = {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.End,
-                ) {
-                    BrowserDialogAction(
-                        text = str.cancel,
-                        onClick = { renameTarget = null },
-                        muted = true,
-                    )
-                    BrowserDialogAction(
-                        text = str.save,
-                        onClick = {
-                            val clean = draft.trim()
-                            if (clean.isNotEmpty()) {
-                                onRename(target, clean)
-                            }
-                            renameTarget = null
-                        },
-                    )
-                }
+            onConfirm = {
+                val clean = draft.trim()
+                if (clean.isNotEmpty()) onRename(target, clean)
+                renameTarget = null
             },
         ) {
             BrowserTextField(
@@ -444,29 +447,15 @@ fun DownloadsPanel(
     if (showNewDialog) {
         var urlDraft by remember { mutableStateOf("") }
         var nameDraft by remember { mutableStateOf("") }
-        BrowserDialog(
+        BrowserConfirmDialog(
             title = str.newDownload,
+            confirmText = str.downloads,
             onDismiss = { showNewDialog = false },
-            actions = {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.End,
-                ) {
-                    BrowserDialogAction(
-                        text = str.cancel,
-                        onClick = { showNewDialog = false },
-                        muted = true,
-                    )
-                    BrowserDialogAction(
-                        text = str.downloads,
-                        onClick = {
-                            val u = urlDraft.trim()
-                            if (u.isNotEmpty()) {
-                                onNewDownload(u, nameDraft.trim())
-                                showNewDialog = false
-                            }
-                        },
-                    )
+            onConfirm = {
+                val u = urlDraft.trim()
+                if (u.isNotEmpty()) {
+                    onNewDownload(u, nameDraft.trim())
+                    showNewDialog = false
                 }
             },
         ) {
@@ -484,29 +473,15 @@ fun DownloadsPanel(
     }
 
     deleteTarget?.let { target ->
-        BrowserDialog(
+        BrowserConfirmDialog(
             title = str.deleteDownloadTitle,
+            confirmText = str.delete,
+            confirmDestructive = true,
             onDismiss = { deleteTarget = null },
-            actions = {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.End,
-                ) {
-                    BrowserDialogAction(
-                        text = str.cancel,
-                        onClick = { deleteTarget = null },
-                        muted = true,
-                    )
-                    BrowserDialogAction(
-                        text = str.delete,
-                        destructive = true,
-                        onClick = {
-                            val alsoFile = deleteAlsoLocalFile
-                            deleteTarget = null
-                            onDelete(target, alsoFile)
-                        },
-                    )
-                }
+            onConfirm = {
+                val alsoFile = deleteAlsoLocalFile
+                deleteTarget = null
+                onDelete(target, alsoFile)
             },
         ) {
             Text(
@@ -526,31 +501,17 @@ fun DownloadsPanel(
 
     if (confirmBatchDelete) {
         val targets = downloads.filter { it.id in selectedIds }
-        BrowserDialog(
+        BrowserConfirmDialog(
             title = str.deleteDownloadsTitle,
+            confirmText = str.delete,
+            confirmDestructive = true,
             onDismiss = { confirmBatchDelete = false },
-            actions = {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.End,
-                ) {
-                    BrowserDialogAction(
-                        text = str.cancel,
-                        onClick = { confirmBatchDelete = false },
-                        muted = true,
-                    )
-                    BrowserDialogAction(
-                        text = str.delete,
-                        destructive = true,
-                        onClick = {
-                            val alsoFile = batchAlsoDeleteFiles
-                            confirmBatchDelete = false
-                            onBatchDelete(targets, alsoFile)
-                            selectedIds = emptySet()
-                            batchMode = false
-                        },
-                    )
-                }
+            onConfirm = {
+                val alsoFile = batchAlsoDeleteFiles
+                confirmBatchDelete = false
+                onBatchDelete(targets, alsoFile)
+                selectedIds = emptySet()
+                batchMode = false
             },
         ) {
             Text(
@@ -569,29 +530,15 @@ fun DownloadsPanel(
     }
 
     if (confirmClear) {
-        BrowserDialog(
+        BrowserConfirmDialog(
             title = str.clearDownloadsTitle,
+            confirmText = str.clear,
+            confirmDestructive = true,
             onDismiss = { confirmClear = false },
-            actions = {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.End,
-                ) {
-                    BrowserDialogAction(
-                        text = str.cancel,
-                        onClick = { confirmClear = false },
-                        muted = true,
-                    )
-                    BrowserDialogAction(
-                        text = str.clear,
-                        destructive = true,
-                        onClick = {
-                            val alsoFiles = clearAlsoDeleteFiles
-                            confirmClear = false
-                            onClear(alsoFiles)
-                        },
-                    )
-                }
+            onConfirm = {
+                val alsoFiles = clearAlsoDeleteFiles
+                confirmClear = false
+                onClear(alsoFiles)
             },
         ) {
             Text(
@@ -621,61 +568,38 @@ private fun DownloadActionsSheet(
     onOpenExternal: () -> Unit,
     onDeleteFile: () -> Unit,
 ) {
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(EeColor.Scrim)
-            .clickable(onClick = onDismiss),
-        contentAlignment = Alignment.BottomCenter,
+    val str = LocalEeStrings.current
+    // Same drawer chrome as WebContextMenuSheet — sits above the downloads toolbar.
+    BottomDrawerScaffold(
+        visible = true,
+        onDismissRequest = onDismiss,
+        animated = true,
+        topRadius = 16.dp,
+        panelModifier = Modifier.padding(top = EeSpacing.Md, bottom = EeSpacing.Sm),
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp))
-                .background(EeColor.SurfaceContainerLowest)
-                .clickable(enabled = false) {}
-                .windowInsetsPadding(WindowInsets.navigationBars)
-                .padding(vertical = EeSpacing.Md),
-        ) {
-            Text(
-                text = item.fileName,
-                style = EeTypography.titleSmall.copy(color = EeColor.TextPrimary),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(horizontal = EeSpacing.Lg, vertical = EeSpacing.Sm),
-            )
-            val str = LocalEeStrings.current
-            HorizontalDivider(thickness = EeSpacing.Hairline, color = EeColor.Hairline)
-            SheetActionRow(text = str.redownload, onClick = onRedownload)
-            SheetActionRow(text = str.copyUrl, onClick = onCopyUrl)
-            SheetActionRow(text = str.shareFile, onClick = onShare)
-            SheetActionRow(text = str.rename, onClick = onRename)
-            if (isApk) {
-                SheetActionRow(text = str.installApk, onClick = onInstall)
-            }
-            SheetActionRow(text = str.openInOtherApp, onClick = onOpenExternal)
-            HorizontalDivider(thickness = EeSpacing.Hairline, color = EeColor.Hairline)
-            SheetActionRow(text = str.deleteFile, destructive = true, onClick = onDeleteFile)
+        Text(
+            text = item.fileName,
+            style = EeTypography.titleSmall.copy(color = EeColor.TextPrimary),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(horizontal = EeSpacing.Lg, vertical = EeSpacing.Sm),
+        )
+        HorizontalDivider(thickness = EeSpacing.Hairline, color = EeColor.Hairline)
+        SheetActionRow(text = str.redownload, onClick = onRedownload)
+        SheetActionRow(text = str.copyUrl, onClick = onCopyUrl)
+        SheetActionRow(text = str.shareFile, onClick = onShare)
+        SheetActionRow(text = str.rename, onClick = onRename)
+        if (isApk) {
+            SheetActionRow(text = str.installApk, onClick = onInstall)
         }
+        SheetActionRow(text = str.openInOtherApp, onClick = onOpenExternal)
+        HorizontalDivider(thickness = EeSpacing.Hairline, color = EeColor.Hairline)
+        SheetActionRow(
+            text = str.deleteFile,
+            onClick = onDeleteFile,
+            destructive = true,
+        )
     }
-}
-
-@Composable
-private fun SheetActionRow(
-    text: String,
-    destructive: Boolean = false,
-    onClick: () -> Unit,
-) {
-    Text(
-        text = text,
-        style = EeTypography.bodyMedium.copy(
-            color = if (destructive) EeColor.Error else EeColor.TextPrimary,
-        ),
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick)
-            .padding(horizontal = EeSpacing.Lg, vertical = EeSpacing.Md),
-    )
 }
 
 @Composable

@@ -3,8 +3,6 @@ package com.ee.browser.ui.pages
 import android.Manifest
 import android.app.Activity
 import android.app.role.RoleManager
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ActivityInfo
@@ -34,14 +32,11 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.statusBars
-import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -112,6 +107,10 @@ import com.ee.browser.ui.theme.EeColor
 import com.ee.browser.ui.theme.EeStr
 import com.ee.browser.ui.theme.EeSpacing
 import com.ee.browser.ui.theme.EeTheme
+import com.ee.browser.ui.util.ExternalAppNavigator
+import com.ee.browser.ui.util.UiFeedback
+import com.ee.browser.ui.util.findActivity
+import com.ee.browser.ui.util.rememberStickyStatusBarPadding
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
@@ -161,7 +160,7 @@ private fun BrowserScreenContent(
     onExternalUrlConsumed: () -> Unit,
 ) {
     val context = LocalContext.current
-    val activity = context as? Activity
+    val activity = context.findActivity()
     val scope = rememberCoroutineScope()
 
     var isEditing by remember { mutableStateOf(false) }
@@ -399,7 +398,7 @@ private fun BrowserScreenContent(
     }
 
     DisposableEffect(fullscreenView) {
-        val activity = context as? Activity
+        val activity = context.findActivity()
         val window = activity?.window
         if (activity != null && window != null) {
             val controller = WindowCompat.getInsetsController(window, window.decorView)
@@ -423,70 +422,15 @@ private fun BrowserScreenContent(
     }
 
     var pendingExternalUri by remember { mutableStateOf<Uri?>(null) }
-    val externalAppPrefs = remember(context) {
-        context.getSharedPreferences("ee_external_app_prefs", Context.MODE_PRIVATE)
-    }
-
-    fun externalAppKey(uri: Uri): String {
-        val scheme = uri.scheme?.lowercase().orEmpty()
-        if (scheme == "intent") {
-            val pkg = runCatching {
-                Intent.parseUri(uri.toString(), Intent.URI_INTENT_SCHEME).`package`
-            }.getOrNull()
-            if (!pkg.isNullOrBlank()) return "pkg:$pkg"
-        }
-        return "scheme:$scheme"
-    }
-
-    fun externalAppLabel(uri: Uri): String {
-        val scheme = uri.scheme?.lowercase().orEmpty()
-        if (scheme == "intent") {
-            val pkg = runCatching {
-                Intent.parseUri(uri.toString(), Intent.URI_INTENT_SCHEME).`package`
-            }.getOrNull()
-            if (!pkg.isNullOrBlank()) return pkg
-        }
-        return scheme.ifBlank { uri.toString().take(32) }
-    }
+    val externalAppNavigator = remember(context) { ExternalAppNavigator(context) }
 
     fun launchExternalUri(uri: Uri) {
-        val raw = uri.toString()
-        val scheme = uri.scheme?.lowercase().orEmpty()
-        val hostActivity = context as? Activity
-        val opened = runCatching {
-            val intent = if (scheme == "intent") {
-                Intent.parseUri(raw, Intent.URI_INTENT_SCHEME).apply {
-                    addCategory(Intent.CATEGORY_BROWSABLE)
-                    component = null
-                    selector = null
-                }
-            } else {
-                Intent(Intent.ACTION_VIEW, uri).apply {
-                    addCategory(Intent.CATEGORY_BROWSABLE)
-                }
-            }
-            if (hostActivity != null) {
-                hostActivity.startActivity(intent)
-            } else {
-                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                context.startActivity(intent)
-            }
-            true
-        }.getOrDefault(false)
-        if (!opened) {
-            val fallback = if (scheme == "intent") {
-                runCatching {
-                    Intent.parseUri(raw, Intent.URI_INTENT_SCHEME)
-                        .getStringExtra("browser_fallback_url")
-                }.getOrNull()
-            } else {
-                null
-            }
-            if (!fallback.isNullOrBlank()) {
-                webViewManager.loadUrl(fallback, settings.searchEngine.queryTemplate)
-            } else {
-                Toast.makeText(context, EeStr.value.noAppForLink, Toast.LENGTH_SHORT).show()
-            }
+        when (val result = externalAppNavigator.launch(uri)) {
+            is ExternalAppNavigator.LaunchResult.Opened -> Unit
+            is ExternalAppNavigator.LaunchResult.FallbackUrl ->
+                webViewManager.loadUrl(result.url, settings.searchEngine.queryTemplate)
+            ExternalAppNavigator.LaunchResult.Failed ->
+                UiFeedback.toast(context, EeStr.value.noAppForLink)
         }
     }
 
@@ -501,7 +445,7 @@ private fun BrowserScreenContent(
             fullscreenCallback = null
         }
         webViewManager.onExternalUri = { uri ->
-            when (externalAppPrefs.getString(externalAppKey(uri), null)) {
+            when (externalAppNavigator.rememberedDecision(uri)) {
                 "allow" -> launchExternalUri(uri)
                 "deny" -> Unit
                 else -> pendingExternalUri = uri
@@ -975,7 +919,7 @@ private fun BrowserScreenContent(
     fun addFavorite(asShortcut: Boolean = false) {
         val url = currentState.url
         if (url.isBlank() || currentState.isHome) {
-            Toast.makeText(context, "当前页无法收藏", Toast.LENGTH_SHORT).show()
+            UiFeedback.toast(context, EeStr.value.cannotFavorite)
             return
         }
         scope.launch {
@@ -993,37 +937,8 @@ private fun BrowserScreenContent(
     }
 
     fun shareText(url: String, title: String = "") {
-        val cleanUrl = url.trim()
-        if (cleanUrl.isBlank()) {
-            Toast.makeText(context, EeStr.value.cannotShare, Toast.LENGTH_SHORT).show()
-            return
-        }
-        val cleanTitle = title.trim()
-        val shareBody = if (cleanTitle.isNotBlank() && cleanTitle != cleanUrl) {
-            "$cleanTitle\n$cleanUrl"
-        } else {
-            cleanUrl
-        }
-        val send = Intent(Intent.ACTION_SEND).apply {
-            type = "text/plain"
-            addCategory(Intent.CATEGORY_DEFAULT)
-            putExtra(Intent.EXTRA_TEXT, shareBody)
-            if (cleanTitle.isNotBlank()) {
-                putExtra(Intent.EXTRA_SUBJECT, cleanTitle)
-            }
-            clipData = ClipData.newPlainText(cleanTitle.ifBlank { cleanUrl }, shareBody)
-        }
-        val chooser = Intent.createChooser(send, EeStr.value.share).apply {
-            if (cleanTitle.isNotBlank()) {
-                putExtra(Intent.EXTRA_TITLE, cleanTitle)
-            }
-        }
-        val hostActivity = context as? Activity
-        if (hostActivity != null) {
-            hostActivity.startActivity(chooser)
-        } else {
-            chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            context.startActivity(chooser)
+        if (!UiFeedback.shareUrl(context, url, title, chooserTitle = EeStr.value.share)) {
+            UiFeedback.toast(context, EeStr.value.cannotShare)
         }
     }
 
@@ -1032,9 +947,7 @@ private fun BrowserScreenContent(
     }
 
     fun copyToClipboard(label: String, value: String, toast: String) {
-        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-        cm.setPrimaryClip(ClipData.newPlainText(label, value))
-        Toast.makeText(context, toast, Toast.LENGTH_SHORT).show()
+        UiFeedback.copyText(context, value, toastMessage = toast)
     }
 
     fun activateHomeSearch() {
@@ -1108,17 +1021,20 @@ private fun BrowserScreenContent(
             .fillMaxSize()
             .background(EeColor.Background),
     ) {
+        // Sticky inset: system chooser under edge-to-edge can zero statusBars and
+        // shove chrome upward; keep last non-zero pad except in video fullscreen.
+        val statusBarPad = rememberStickyStatusBarPadding(freeze = fullscreenView == null)
         Box(
             modifier = Modifier
                 .fillMaxWidth()
+                .height(statusBarPad)
                 .background(
                     if (overlay == OverlayPanel.None) {
                         EeColor.SurfaceContainerLowest
                     } else {
                         EeColor.Background
                     },
-                )
-                .windowInsetsPadding(WindowInsets.statusBars),
+                ),
         )
 
         // Home keeps a normal in-flow address bar (no collapse).
@@ -1218,33 +1134,34 @@ private fun BrowserScreenContent(
                                 contentLength = -1L,
                                 customFileName = item.fileName,
                             )
-                            Toast.makeText(context, "已重新开始下载", Toast.LENGTH_SHORT).show()
+                            UiFeedback.toast(context, EeStr.value.downloadRestarted)
                         },
                         onCopyUrl = { item ->
-                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                            cm.setPrimaryClip(ClipData.newPlainText("download_url", item.url))
-                            Toast.makeText(context, "已复制链接", Toast.LENGTH_SHORT).show()
+                            UiFeedback.copyText(context, item.url, toastMessage = EeStr.value.urlCopied)
                         },
                         onShare = { item ->
                             val ok = downloadCoordinator.shareFile(context, item)
                             if (!ok) {
-                                Toast.makeText(context, "文件不存在，无法分享", Toast.LENGTH_SHORT).show()
+                                UiFeedback.toast(context, EeStr.value.fileMissingCannotShare)
                             }
                         },
                         onRename = { item, newName ->
                             scope.launch {
                                 downloadCoordinator.renameFile(item, newName)
-                                Toast.makeText(context, "已重命名", Toast.LENGTH_SHORT).show()
+                                UiFeedback.toast(context, EeStr.value.renamed)
                             }
                         },
                         onDelete = { item, deleteLocalFile ->
                             scope.launch {
                                 downloadCoordinator.delete(item, deleteLocalFile = deleteLocalFile)
-                                Toast.makeText(
+                                UiFeedback.toast(
                                     context,
-                                    if (deleteLocalFile) "已删除记录与文件" else "已删除记录",
-                                    Toast.LENGTH_SHORT,
-                                ).show()
+                                    if (deleteLocalFile) {
+                                        EeStr.value.deletedRecordAndFile
+                                    } else {
+                                        EeStr.value.deletedRecordOnly
+                                    },
+                                )
                             }
                         },
                         onBatchDelete = { items, deleteLocalFile ->
@@ -1252,7 +1169,10 @@ private fun BrowserScreenContent(
                                 items.forEach {
                                     downloadCoordinator.delete(it, deleteLocalFile = deleteLocalFile)
                                 }
-                                Toast.makeText(context, "已删除 ${items.size} 项", Toast.LENGTH_SHORT).show()
+                                UiFeedback.toast(
+                                    context,
+                                    EeStr.value.deletedItemsCount(items.size),
+                                )
                             }
                         },
                         onNewDownload = { url, fileName ->
@@ -1264,7 +1184,7 @@ private fun BrowserScreenContent(
                                 contentLength = -1L,
                                 customFileName = fileName.ifBlank { null },
                             )
-                            Toast.makeText(context, "已开始下载", Toast.LENGTH_SHORT).show()
+                            UiFeedback.toast(context, EeStr.value.downloadStartedShort)
                         },
                         onClear = { deleteLocalFiles ->
                             scope.launch {
@@ -1562,15 +1482,13 @@ private fun BrowserScreenContent(
                     val targetExternalUri = pendingExternalUri
                     ExternalAppSheet(
                         visible = targetExternalUri != null,
-                        appLabel = targetExternalUri?.let { externalAppLabel(it) }.orEmpty(),
+                        appLabel = targetExternalUri?.let { externalAppNavigator.label(it) }.orEmpty(),
                         urlPreview = targetExternalUri?.toString().orEmpty(),
                         onAllow = { rememberChoice ->
                             val uri = pendingExternalUri
                             pendingExternalUri = null
                             if (uri != null) {
-                                if (rememberChoice) {
-                                    externalAppPrefs.edit().putString(externalAppKey(uri), "allow").apply()
-                                }
+                                if (rememberChoice) externalAppNavigator.remember(uri, allow = true)
                                 launchExternalUri(uri)
                             }
                         },
@@ -1578,7 +1496,7 @@ private fun BrowserScreenContent(
                             val uri = pendingExternalUri
                             pendingExternalUri = null
                             if (uri != null && rememberChoice) {
-                                externalAppPrefs.edit().putString(externalAppKey(uri), "deny").apply()
+                                externalAppNavigator.remember(uri, allow = false)
                             }
                         },
                         onDismiss = { pendingExternalUri = null },
@@ -1701,7 +1619,7 @@ private fun BrowserScreenContent(
             pending = pending,
             onCopyUrl = { url ->
                 if (url.length > 64 * 1024) {
-                    Toast.makeText(context, "链接过长（内嵌数据），无法复制", Toast.LENGTH_SHORT).show()
+                    UiFeedback.toast(context, EeStr.value.linkTooLongToCopy)
                 } else {
                     copyToClipboard("download_url", url, EeStr.value.urlCopied)
                 }

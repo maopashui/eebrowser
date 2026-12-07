@@ -15,6 +15,7 @@ import android.webkit.URLUtil
 import androidx.core.content.FileProvider
 import com.ee.browser.data.db.entity.DownloadEntity
 import com.ee.browser.data.db.entity.DownloadStatus
+import com.ee.browser.ui.util.UiFeedback
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -139,12 +140,10 @@ class DownloadCoordinator(
         val intent = Intent(Intent.ACTION_VIEW).apply {
             setDataAndType(contentUri, mime)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
-        return runCatching {
-            context.startActivity(Intent.createChooser(intent, entity.fileName))
-            true
-        }.getOrDefault(false)
+        // Prefer Activity context — FLAG_ACTIVITY_NEW_TASK under edge-to-edge
+        // can push the system status bar when the chooser opens.
+        return UiFeedback.startChooser(context, intent, entity.fileName)
     }
 
     fun isApk(entity: DownloadEntity): Boolean {
@@ -170,22 +169,15 @@ class DownloadCoordinator(
                 val settingsIntent = Intent(
                     Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
                     Uri.parse("package:${context.packageName}"),
-                ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                return runCatching {
-                    context.startActivity(settingsIntent)
-                    true
-                }.getOrDefault(false)
+                )
+                return UiFeedback.startActivitySafely(context, settingsIntent)
             }
         }
         val intent = Intent(Intent.ACTION_VIEW).apply {
             setDataAndType(contentUri, "application/vnd.android.package-archive")
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
-        return runCatching {
-            context.startActivity(intent)
-            true
-        }.getOrDefault(false)
+        return UiFeedback.startActivitySafely(context, intent)
     }
 
     fun shareFile(context: Context, entity: DownloadEntity): Boolean {
@@ -195,12 +187,8 @@ class DownloadCoordinator(
             type = mime
             putExtra(Intent.EXTRA_STREAM, contentUri)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
-        return runCatching {
-            context.startActivity(Intent.createChooser(intent, entity.fileName))
-            true
-        }.getOrDefault(false)
+        return UiFeedback.startChooser(context, intent, entity.fileName)
     }
 
     suspend fun renameFile(entity: DownloadEntity, rawNewName: String): Boolean =
