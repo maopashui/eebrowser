@@ -190,6 +190,8 @@ private class SwipeNavigationLayout(context: Context) : FrameLayout(context) {
     private val pullStartSlop = touchSlop * 2.5f
     private val pullTriggerDistance = 80 * density
     private val pullMaxDistance = 120 * density
+    /** Away from top: skip chrome continuum / heavy scroll listener (fast-fling hot path). */
+    private val midPageScrollSlop = (80f * density).coerceAtLeast(1f)
 
     private var downX = 0f
     private var downRawY = 0f
@@ -219,6 +221,8 @@ private class SwipeNavigationLayout(context: Context) : FrameLayout(context) {
     private var scrollVelocityY = 0f
     /** True while we apply continuum leftover via scrollTo/scrollBy (skip safety-net). */
     private var applyingHandoffScroll = false
+    private var cachedAtTop = true
+    private var atTopCacheValid = false
 
     private val flingRevealRunnable = Runnable {
         if (!waitingFlingReveal || fingerDown) return@Runnable
@@ -334,16 +338,19 @@ private class SwipeNavigationLayout(context: Context) : FrameLayout(context) {
      * - blocks pull-to-refresh after leaving the top
      * - keeps the bar fully collapsed once the page has scrolled
      * - drives fling-to-reveal when returning to the top
+     *
+     * Mid-page + tucked chrome skips velocity/reveal work so fast flings stay smooth.
      */
     private fun handleWebScroll(scrollY: Int, oldScrollY: Int) {
         val dy = scrollY - oldScrollY
         val height = barHeightPx.coerceAtLeast(1f)
-        val now = SystemClock.uptimeMillis()
-        val dt = (now - lastScrollAtMs).coerceAtLeast(1L)
-        if (lastScrollAtMs != 0L) {
-            scrollVelocityY = dy * 1000f / dt
+
+        if (scrollY > midPageScrollSlop) {
+            cachedAtTop = false
+            atTopCacheValid = true
+        } else {
+            atTopCacheValid = false
         }
-        lastScrollAtMs = now
 
         if (fingerDown && scrollY > 1) {
             // Only blocks pull-to-refresh — must NOT block chrome expand on the
@@ -353,12 +360,29 @@ private class SwipeNavigationLayout(context: Context) : FrameLayout(context) {
             if (pulling) resetPull()
         }
 
+        val barTucked = collapsePx >= height - 0.5f
+        // Hot path: tucked bar, away from top, not chasing fling-reveal.
+        if (barTucked &&
+            !waitingFlingReveal &&
+            !owningChromeGesture &&
+            scrollY > midPageScrollSlop
+        ) {
+            return
+        }
+
+        val now = SystemClock.uptimeMillis()
+        val dt = (now - lastScrollAtMs).coerceAtLeast(1L)
+        if (lastScrollAtMs != 0L) {
+            scrollVelocityY = dy * 1000f / dt
+        }
+        lastScrollAtMs = now
+
         // Page moved while chrome still showing — tuck remaining bar with dy
         // instead of snapping the whole height (avoids a one-frame jump).
         if (!applyingHandoffScroll &&
+            !barTucked &&
             dy > 0 &&
             scrollY > 1 &&
-            collapsePx < height - 0.5f &&
             !owningChromeGesture
         ) {
             cancelFlingReveal()
@@ -397,6 +421,23 @@ private class SwipeNavigationLayout(context: Context) : FrameLayout(context) {
     private fun pageAtTop(): Boolean {
         val wv = currentWebView() ?: return true
         return wv.scrollY <= 1 && !wv.canScrollVertically(-1)
+    }
+
+    private fun pageAtTopCached(): Boolean {
+        if (!atTopCacheValid) {
+            cachedAtTop = pageAtTop()
+            atTopCacheValid = true
+        }
+        return cachedAtTop
+    }
+
+    /** True when touch can go straight to WebView (mid-page, bar tucked). */
+    private fun inMidPageTouchFastPath(height: Float): Boolean {
+        if (owningChromeGesture || pulling || waitingFlingReveal) return false
+        if (collapsePx < height - 0.5f) return false
+        if (edgeBackEligible || edgeForwardEligible) return false
+        val scrollY = currentWebView()?.scrollY ?: return false
+        return scrollY > midPageScrollSlop
     }
 
     private fun resetPull() {
@@ -488,7 +529,7 @@ private class SwipeNavigationLayout(context: Context) : FrameLayout(context) {
     ): Boolean {
         if (pulling || abs(fingerDy) < 0.1f) return false
         val wv = currentWebView()
-        val atTop = pageAtTop()
+        val atTop = pageAtTopCached()
 
         // Finger up → collapse chrome, then page scroll.
         if (fingerDy < -0.1f) {
@@ -512,6 +553,8 @@ private class SwipeNavigationLayout(context: Context) : FrameLayout(context) {
                     applyingHandoffScroll = true
                     wv.scrollBy(0, leftover.roundToInt())
                     applyingHandoffScroll = false
+                    cachedAtTop = false
+                    atTopCacheValid = true
                 }
                 // Fresh DOWN for later MOVEs; leftover already applied.
                 resumeChildTouch(ev)
@@ -531,6 +574,8 @@ private class SwipeNavigationLayout(context: Context) : FrameLayout(context) {
                 wv.scrollTo(wv.scrollX, 0)
                 applyingHandoffScroll = false
                 remaining -= scrollY
+                cachedAtTop = true
+                atTopCacheValid = true
                 cancelChildTouch(ev)
             } else if (!atTop) {
                 return false
@@ -596,6 +641,8 @@ private class SwipeNavigationLayout(context: Context) : FrameLayout(context) {
 
                 val wv = currentWebView()
                 val atTop = pageAtTop()
+                cachedAtTop = atTop
+                atTopCacheValid = true
                 innerScrolledDown = false
                 pullArmed = atTop && collapsePx < 1f
                 pullBlocked = !atTop
@@ -608,6 +655,13 @@ private class SwipeNavigationLayout(context: Context) : FrameLayout(context) {
                 velocityTracker?.addMovement(ev)
                 val fingerDy = ev.rawY - lastRawY
                 lastRawY = ev.rawY
+
+                // Mid-page + tucked bar: skip continuum / pull / edge math — touch
+                // goes straight to WebView (cuts main-thread work on fast flings).
+                if (inMidPageTouchFastPath(height)) {
+                    return super.dispatchTouchEvent(ev)
+                }
+
                 val totalDx = ev.x - downX
                 val totalDy = ev.rawY - downRawY
                 val verticalIntent = abs(totalDy) > touchSlop && abs(totalDy) > abs(totalDx) * 1.2f

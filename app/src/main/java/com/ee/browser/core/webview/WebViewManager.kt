@@ -229,6 +229,8 @@ class WebViewManager(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT,
             )
+            // Crisper scroll feel: no glow/stretch chrome at the edges.
+            overScrollMode = View.OVER_SCROLL_NEVER
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = !isPrivate
             settings.cacheMode = if (isPrivate) {

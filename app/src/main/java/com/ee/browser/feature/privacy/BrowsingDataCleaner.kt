@@ -16,6 +16,12 @@ import kotlin.coroutines.resume
 
 /**
  * Clears browsing data (history / cache / passwords / cookies) on demand or on exit.
+ *
+ * Boundaries (match Chrome-style expectations):
+ * - History: visit list in Room only — never cookies / site storage
+ * - Cache: HTTP / code cache only — must not log the user out
+ * - Cookies: CookieManager + WebStorage (localStorage / IndexedDB, etc.)
+ * - Passwords: saved HTTP auth / form data helpers
  */
 class BrowsingDataCleaner(
     private val context: Context,
@@ -30,7 +36,7 @@ class BrowsingDataCleaner(
 
     /** Total size of directories cleared by [clearCache], in bytes. */
     suspend fun measureCacheBytes(): Long = withContext(Dispatchers.IO) {
-        cacheDirectories().sumOf { dirSize(it) }
+        cacheTargets().sumOf { dirSize(it) }
     }
 
     fun formatCacheSize(bytes: Long): String {
@@ -47,32 +53,63 @@ class BrowsingDataCleaner(
         webViewManager.allWebViews().forEach { view ->
             runCatching { view.clearCache(true) }
         }
-        // Ensure Chromium cache is wiped even when no WebView is currently alive.
+        // Ensure Chromium HTTP cache is wiped even when no WebView is currently alive.
         runCatching {
             WebView(appContext).apply {
                 clearCache(true)
                 destroy()
             }
         }
-        runCatching { WebStorage.getInstance().deleteAllData() }
+        // Do NOT call WebStorage.deleteAllData() or wipe app_webview wholesale —
+        // those hold cookies / localStorage and would sign the user out of sites.
         withContext(Dispatchers.IO) {
-            cacheDirectories().forEach { dir ->
+            cacheTargets().forEach { target ->
                 runCatching {
-                    if (dir.exists()) dir.deleteRecursively()
+                    if (!target.exists()) return@runCatching
+                    if (target.isFile) {
+                        target.delete()
+                    } else {
+                        target.deleteRecursively()
+                    }
                 }
             }
         }
     }
 
-    private fun cacheDirectories(): List<File> = buildList {
+    /**
+     * HTTP / code-cache locations only. Avoid the WebView profile root (Cookies,
+     * Local Storage, IndexedDB live there).
+     */
+    private fun cacheTargets(): List<File> = buildList {
         add(appContext.cacheDir)
         appContext.externalCacheDir?.let(::add)
         add(appContext.codeCacheDir)
-        add(appContext.getDir("webview", Context.MODE_PRIVATE))
-        // Some WebView builds keep HTTP cache under these sibling folders.
+
         val dataDir = appContext.dataDir
-        add(File(dataDir, "app_webview"))
-        add(File(dataDir, "cache/WebView"))
+        val webViewRoots = listOf(
+            appContext.getDir("webview", Context.MODE_PRIVATE),
+            File(dataDir, "app_webview"),
+            File(dataDir, "webview"),
+        )
+        val cacheChildNames = listOf(
+            "Cache",
+            "Code Cache",
+            "GPUCache",
+            "GrShaderCache",
+            "ShaderCache",
+            "HTTP Cache",
+        )
+        for (root in webViewRoots) {
+            if (!root.exists()) continue
+            // Legacy flat cache folder used by some WebView builds.
+            add(File(root, "cache"))
+            add(File(dataDir, "cache/WebView"))
+            // Chromium profile layout: app_webview/Default/Cache, …
+            root.walkTopDown()
+                .maxDepth(3)
+                .filter { it.isDirectory && it.name in cacheChildNames }
+                .forEach { add(it) }
+        }
     }.distinctBy { it.absolutePath }
 
     private fun dirSize(file: File): Long {
@@ -93,12 +130,17 @@ class BrowsingDataCleaner(
         }
     }
 
+    /**
+     * Cookies and site data (localStorage / IndexedDB / etc.). This is what signs
+     * the user out of websites — keep it off the History / Cache paths.
+     */
     suspend fun clearCookies() = withContext(Dispatchers.Main) {
         val cookieManager = CookieManager.getInstance()
         suspendCancellableCoroutine { cont ->
             cookieManager.removeAllCookies { cont.resume(Unit) }
         }
         cookieManager.flush()
+        runCatching { WebStorage.getInstance().deleteAllData() }
         webViewManager.allWebViews().forEach { view ->
             runCatching { view.clearFormData() }
         }
