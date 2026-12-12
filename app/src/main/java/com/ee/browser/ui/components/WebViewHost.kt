@@ -169,8 +169,9 @@ fun WebViewHost(
  * - WebView.translationY = barHeight - collapse
  * - Compose AddressBar should use graphicsLayer { translationY = -collapse }
  *
- * Collapse/expand is driven by touch while the page is at the top (no scrollBy undo).
- * Once the bar is fully hidden, scroll is handed to the WebView normally.
+ * Finger travel is one continuum: collapse bar ↔ page scrollY (no scrollBy undo
+ * fight). Leftover dy crosses the junction in the same MOVE so push/pull feels
+ * like Alook — bar and page as one piece.
  */
 private class SwipeNavigationLayout(context: Context) : FrameLayout(context) {
     var barHeightPx: Float = 0f
@@ -216,6 +217,8 @@ private class SwipeNavigationLayout(context: Context) : FrameLayout(context) {
     private var revealArmedAtMs = 0L
     private var lastScrollAtMs = 0L
     private var scrollVelocityY = 0f
+    /** True while we apply continuum leftover via scrollTo/scrollBy (skip safety-net). */
+    private var applyingHandoffScroll = false
 
     private val flingRevealRunnable = Runnable {
         if (!waitingFlingReveal || fingerDown) return@Runnable
@@ -343,14 +346,24 @@ private class SwipeNavigationLayout(context: Context) : FrameLayout(context) {
         lastScrollAtMs = now
 
         if (fingerDown && scrollY > 1) {
+            // Only blocks pull-to-refresh — must NOT block chrome expand on the
+            // same gesture after the page returns to top (Alook-style continuum).
             pullBlocked = true
+            pullArmed = false
             if (pulling) resetPull()
         }
 
-        // Page moved while chrome still showing — snap bar away (safety net).
-        if (dy > 0 && scrollY > 1 && collapsePx < height - 0.5f && !owningChromeGesture) {
+        // Page moved while chrome still showing — tuck remaining bar with dy
+        // instead of snapping the whole height (avoids a one-frame jump).
+        if (!applyingHandoffScroll &&
+            dy > 0 &&
+            scrollY > 1 &&
+            collapsePx < height - 0.5f &&
+            !owningChromeGesture
+        ) {
             cancelFlingReveal()
-            setCollapseImmediate(height)
+            val room = height - collapsePx
+            setCollapseImmediate(collapsePx + dy.toFloat().coerceAtMost(room))
             return
         }
 
@@ -458,6 +471,94 @@ private class SwipeNavigationLayout(context: Context) : FrameLayout(context) {
         down.recycle()
     }
 
+    /**
+     * Single continuum (Alook-style): page scrollY and chrome collapse share one
+     * finger stroke.
+     *
+     * - Finger up (dy < 0): collapse bar first; leftover → WebView.scrollBy
+     * - Finger down (dy > 0): scroll page to top first; leftover → expand bar;
+     *   further leftover arms pull-to-refresh
+     *
+     * @return true if this MOVE was fully consumed (caller should not dispatch to child)
+     */
+    private fun tryConsumeChromeContinuum(
+        fingerDy: Float,
+        ev: MotionEvent,
+        height: Float,
+    ): Boolean {
+        if (pulling || abs(fingerDy) < 0.1f) return false
+        val wv = currentWebView()
+        val atTop = pageAtTop()
+
+        // Finger up → collapse chrome, then page scroll.
+        if (fingerDy < -0.1f) {
+            val canCollapse =
+                owningChromeGesture ||
+                    collapsePx > 0.5f ||
+                    (atTop && collapsePx < height - 0.5f)
+            if (!canCollapse || collapsePx >= height - 0.5f) return false
+
+            val prev = collapsePx
+            val unconstrained = prev - fingerDy
+            val next = unconstrained.coerceIn(0f, height)
+            setCollapseImmediate(next)
+            owningChromeGesture = next in 0.5f..(height - 0.5f)
+            cancelChildTouch(ev)
+
+            if (next >= height - 0.5f) {
+                owningChromeGesture = false
+                val leftover = unconstrained - height
+                if (leftover > 0.5f && wv != null) {
+                    applyingHandoffScroll = true
+                    wv.scrollBy(0, leftover.roundToInt())
+                    applyingHandoffScroll = false
+                }
+                // Fresh DOWN for later MOVEs; leftover already applied.
+                resumeChildTouch(ev)
+            }
+            return true
+        }
+
+        // Finger down → page to top, then expand chrome, then pull-refresh.
+        if (fingerDy > 0.1f) {
+            var remaining = fingerDy
+
+            if (wv != null && wv.scrollY > 1) {
+                val scrollY = wv.scrollY.toFloat()
+                // Whole delta still inside page scroll — let WebView handle it.
+                if (remaining <= scrollY + 0.5f) return false
+                applyingHandoffScroll = true
+                wv.scrollTo(wv.scrollX, 0)
+                applyingHandoffScroll = false
+                remaining -= scrollY
+                cancelChildTouch(ev)
+            } else if (!atTop) {
+                return false
+            }
+
+            if (collapsePx > 0.5f && remaining > 0.1f) {
+                val prev = collapsePx
+                val unconstrained = prev - remaining
+                val next = unconstrained.coerceIn(0f, height)
+                setCollapseImmediate(next)
+                owningChromeGesture = next in 0.5f..(height - 0.5f)
+                cancelChildTouch(ev)
+
+                if (next <= 0.5f) {
+                    owningChromeGesture = false
+                    // Same gesture may continue into pull-to-refresh.
+                    pullBlocked = false
+                    pullArmed = true
+                    val leftoverDown = (-unconstrained).coerceAtLeast(0f)
+                    pullDownRawY = ev.rawY - leftoverDown
+                }
+                return true
+            }
+        }
+
+        return false
+    }
+
     override fun onViewAdded(child: View?) {
         super.onViewAdded(child)
         (child as? WebView)?.setOnScrollChangeListener { _, _, scrollY, _, oldScrollY ->
@@ -509,7 +610,6 @@ private class SwipeNavigationLayout(context: Context) : FrameLayout(context) {
                 lastRawY = ev.rawY
                 val totalDx = ev.x - downX
                 val totalDy = ev.rawY - downRawY
-                val atTop = pageAtTop()
                 val verticalIntent = abs(totalDy) > touchSlop && abs(totalDy) > abs(totalDx) * 1.2f
 
                 if (pulling) {
@@ -523,33 +623,20 @@ private class SwipeNavigationLayout(context: Context) : FrameLayout(context) {
                     resumeChildTouch(ev)
                 }
 
-                // Rigid chrome block: finger moves collapse 1:1 while the bar is
-                // partially visible (or we're expanding it back at page top).
-                // AddressBar + WebView.translationY stay locked — no scrollBy undo.
-                val canDriveChrome = !pullBlocked &&
-                    !pulling &&
-                    verticalIntent &&
-                    (owningChromeGesture || atTop || collapsePx > 0.5f)
-                val inChromeBand = collapsePx < height - 0.5f ||
-                    (fingerDy > 0.1f && atTop && collapsePx > 0.5f)
-                if (canDriveChrome && inChromeBand) {
-                    val next = (collapsePx - fingerDy).coerceIn(0f, height)
-                    if (abs(next - collapsePx) > 0.1f || owningChromeGesture) {
-                        setCollapseImmediate(next)
-                        owningChromeGesture = next in 0.5f..(height - 0.5f)
-                        cancelChildTouch(ev)
-                        if (next >= height - 0.5f && fingerDy < -0.1f) {
-                            // Bar fully tucked — hand the rest of the scroll to the page.
-                            owningChromeGesture = false
-                            resumeChildTouch(ev)
-                            return super.dispatchTouchEvent(ev)
+                // Rigid chrome continuum: collapse ↔ page scroll share one stroke.
+                // pullBlocked only gates pull-to-refresh, not chrome expand.
+                if (verticalIntent && tryConsumeChromeContinuum(fingerDy, ev, height)) {
+                    // Expand→pull handoff may have armed pull with credited leftover.
+                    if (canPullRefreshNow()) {
+                        val fromPull = ev.rawY - pullDownRawY
+                        if (fromPull > pullStartSlop &&
+                            fromPull > abs(ev.x - downX) * 2.0f
+                        ) {
+                            updatePullFromFinger(fromPull)
+                            if (pulling) return true
                         }
-                        if (next <= 0.5f && fingerDy > 0.1f) {
-                            owningChromeGesture = false
-                            pullDownRawY = ev.rawY
-                        }
-                        return true
                     }
+                    return true
                 }
 
                 // Enter pull-to-refresh when armed at the expanded top.
