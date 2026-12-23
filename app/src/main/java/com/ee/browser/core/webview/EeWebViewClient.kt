@@ -13,12 +13,12 @@ import android.webkit.WebViewClient
 import com.ee.browser.core.security.SslState
 import com.ee.browser.ui.theme.EeStr
 import com.ee.browser.ui.theme.ZhStrings
-import java.io.ByteArrayInputStream
 
 class EeWebViewClient(
     private val tabId: String,
     private val onEvent: (WebViewEvent) -> Unit,
-    private val shouldBlock: (Uri) -> Boolean = { false },
+    private val interceptRequest: (WebView?, WebResourceRequest?) -> WebResourceResponse? = { _, _ -> null },
+    private val onPageStartedFilter: (WebView?, String?) -> Unit = { _, _ -> },
     private val onPageReady: (WebView, String) -> Unit = { _, _ -> },
     private val onExternalUri: (Uri) -> Unit = {},
     /**
@@ -54,14 +54,12 @@ class EeWebViewClient(
         view: WebView?,
         request: WebResourceRequest?,
     ): WebResourceResponse? {
-        val uri = request?.url ?: return super.shouldInterceptRequest(view, request)
-        if (shouldBlock(uri)) {
-            return EMPTY_RESPONSE
-        }
+        interceptRequest(view, request)?.let { return it }
         return super.shouldInterceptRequest(view, request)
     }
 
     override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+        onPageStartedFilter(view, url)
         val u = url.orEmpty()
         onEvent(
             WebViewEvent.PageStarted(
@@ -198,10 +196,5 @@ class EeWebViewClient(
 
     companion object {
         private val WEB_SCHEMES = setOf("http", "https", "about", "data", "javascript", "blob")
-        private val EMPTY_RESPONSE = WebResourceResponse(
-            "text/plain",
-            "utf-8",
-            ByteArrayInputStream(ByteArray(0)),
-        )
     }
 }

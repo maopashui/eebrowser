@@ -43,6 +43,10 @@ data class EeColors(
     /** Filled tab-count chip when the active tab is private. */
     val privateTabBadge: Color,
     val onPrivateTabBadge: Color,
+    /** Home toolbar icon center dot. */
+    val homeDot: Color,
+    /** Menu hamburger middle bar. */
+    val menuMid: Color,
 )
 
 val LightEeColors = EeColors(
@@ -79,6 +83,8 @@ val LightEeColors = EeColors(
     // Cool gray chip on white chrome — readable without looking like a selected control.
     privateTabBadge = Color(0xFFD1D5DB),
     onPrivateTabBadge = Color(0xFF374151),
+    homeDot = Color(0xFF2563EB),
+    menuMid = Color(0xFF16A34A),
 )
 
 /**
@@ -120,6 +126,8 @@ val DarkEeColors = EeColors(
     // Mid gray on near-black chrome — distinct from hairline outlines and soft primary chips.
     privateTabBadge = Color(0xFF4A4A4A),
     onPrivateTabBadge = Color(0xFFE0E0E0),
+    homeDot = Color(0xFF60A5FA),
+    menuMid = Color(0xFF4ADE80),
 )
 
 val LocalEeColors = staticCompositionLocalOf { LightEeColors }
@@ -168,4 +176,6 @@ object EeColor {
     val Scrim get() = palette.scrim
     val PrivateTabBadge get() = palette.privateTabBadge
     val OnPrivateTabBadge get() = palette.onPrivateTabBadge
+    val HomeDot get() = palette.homeDot
+    val MenuMid get() = palette.menuMid
 }

@@ -9,4 +9,6 @@ object EeShape {
     val Default = RoundedCornerShape(4.dp)
     val Md = RoundedCornerShape(6.dp)
     val Lg = RoundedCornerShape(8.dp)
+    val Search = RoundedCornerShape(12.dp)
+    val Shortcut = RoundedCornerShape(18.dp)
 }

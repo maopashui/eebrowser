@@ -3,7 +3,6 @@ package com.ee.browser.ui.pages
 import android.graphics.BitmapFactory
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.layout.Arrangement
@@ -16,6 +15,13 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Text
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -29,8 +35,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
+import kotlin.math.cos
+import kotlin.math.sin
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.boundsInParent
@@ -99,18 +109,12 @@ fun HomePage(
     Column(
         modifier = modifier
             .fillMaxSize()
-            .background(EeColor.Background)
+            .background(EeColor.SurfaceContainerLowest)
             .padding(horizontal = EeSpacing.Xl),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Text(
-            text = "ee",
-            style = EeTypography.headlineLarge.copy(
-                fontWeight = FontWeight.Black,
-                letterSpacing = (-1).sp,
-                color = EeColor.TextPrimary,
-            ),
-            modifier = Modifier.padding(top = 136.dp, bottom = EeSpacing.Xl),
+        HomeEeLogo(
+            modifier = Modifier.padding(top = 120.dp, bottom = EeSpacing.Lg),
         )
 
         BrowserSearchField(
@@ -269,6 +273,87 @@ fun HomePage(
     }
 }
 
+/**
+ * Home mark: “ee” with a small star orbiting like a planet.
+ * Star draws behind the letters on the far side of the ellipse, in front when nearer.
+ */
+@Composable
+private fun HomeEeLogo(modifier: Modifier = Modifier) {
+    val spin = rememberInfiniteTransition(label = "eeOrbit")
+    val orbitDeg by spin.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 4200, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart,
+        ),
+        label = "eeOrbitDeg",
+    )
+    val starColor = EeColor.TextPrimary
+
+    Box(
+        modifier = modifier.size(88.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Canvas(modifier = Modifier.size(88.dp)) {
+            drawOrbitingStar(orbitDeg = orbitDeg, front = false, color = starColor)
+        }
+        Text(
+            text = "ee",
+            style = EeTypography.headlineLarge.copy(
+                fontWeight = FontWeight.Black,
+                letterSpacing = (-1).sp,
+                color = EeColor.TextPrimary,
+            ),
+        )
+        Canvas(modifier = Modifier.size(88.dp)) {
+            drawOrbitingStar(orbitDeg = orbitDeg, front = true, color = starColor)
+        }
+    }
+}
+
+private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawOrbitingStar(
+    orbitDeg: Float,
+    front: Boolean,
+    color: Color,
+) {
+    val rad = Math.toRadians(orbitDeg.toDouble())
+    val rx = size.width * 0.38f
+    val ry = size.height * 0.22f
+    val localX = (rx * cos(rad)).toFloat()
+    val localY = (ry * sin(rad)).toFloat()
+    // Far side of the orbit (upper half) sits behind “ee”.
+    val onFront = localY >= 0f
+    if (onFront != front) return
+
+    val tilt = Math.toRadians(-22.0)
+    val cosT = cos(tilt).toFloat()
+    val sinT = sin(tilt).toFloat()
+    val cx = size.width / 2f + localX * cosT - localY * sinT
+    val cy = size.height / 2f + localX * sinT + localY * cosT
+    val depth = ((localY / ry) + 1f) / 2f
+    val starR = (3.1f + depth * 1.3f).dp.toPx()
+    drawSparkStar(center = Offset(cx, cy), radius = starR, color = color.copy(alpha = 0.55f + depth * 0.45f))
+}
+
+private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawSparkStar(
+    center: Offset,
+    radius: Float,
+    color: Color,
+) {
+    val path = Path()
+    val inner = radius * 0.38f
+    for (i in 0 until 8) {
+        val a = Math.toRadians((-90.0 + i * 45.0))
+        val r = if (i % 2 == 0) radius else inner
+        val x = center.x + (r * cos(a)).toFloat()
+        val y = center.y + (r * sin(a)).toFloat()
+        if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+    }
+    path.close()
+    drawPath(path, color)
+}
+
 @Composable
 private fun ShortcutItem(
     item: ShortcutBookmark,
@@ -283,9 +368,8 @@ private fun ShortcutItem(
         Box(
             modifier = Modifier
                 .size(48.dp)
-                .border(EeSpacing.Hairline, EeColor.Hairline, EeShape.Lg)
-                .background(EeColor.SurfaceContainerLowest, EeShape.Lg)
-                .clip(EeShape.Lg),
+                .background(EeColor.SurfaceContainerLow, EeShape.Shortcut)
+                .clip(EeShape.Shortcut),
             contentAlignment = Alignment.Center,
         ) {
             val iconBitmap = remember(item.iconPath) {

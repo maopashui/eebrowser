@@ -26,6 +26,15 @@
 -keepclassmembers class com.ee.browser.core.webview.VideoNavHelper$Bridge {
     @android.webkit.JavascriptInterface <methods>;
 }
+-keepclassmembers class com.ee.browser.feature.adblock.ElementMarkHelper$Bridge {
+    @android.webkit.JavascriptInterface <methods>;
+}
+
+# AdblockAndroid / JNI
+-keep class io.github.edsuns.** { *; }
+-keep class io.github.edsuns.adblockclient.** { *; }
+-dontwarn org.jetbrains.anko.**
+-dontwarn timber.log.**
 
 # ML Kit barcode scanning
 -keep class com.google.mlkit.** { *; }

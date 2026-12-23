@@ -1,7 +1,6 @@
 package com.ee.browser.ui.components
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
@@ -47,8 +46,7 @@ fun BrowserSearchField(
             .onGloballyPositioned { coords ->
                 onBoundsInWindow?.invoke(coords.boundsInWindow())
             }
-            .border(EeSpacing.ThinBorder, EeColor.HairlineStrong, EeShape.Lg)
-            .background(EeColor.SurfaceContainerLowest, EeShape.Lg)
+            .background(EeColor.SurfaceContainerLow, EeShape.Search)
             .clickable(
                 enabled = enabled,
                 indication = null,

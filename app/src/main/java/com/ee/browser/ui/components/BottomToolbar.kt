@@ -61,6 +61,7 @@ sealed interface BottomToolbarMode {
 
     data class Menu(
         val isNightMode: Boolean = false,
+        val pageActionsEnabled: Boolean = true,
         val onFavorite: () -> Unit,
         val onFavoriteToHome: () -> Unit,
         val onShare: () -> Unit,
@@ -118,13 +119,12 @@ private fun androidx.compose.foundation.layout.RowScope.BrowseSlots(mode: Bottom
         )
     }
     ToolbarSlot {
-        ToolbarIcon(
-            imageVector = EeIcons.Menu,
+        ToolbarMenuButton(
             contentDescription = str.menu,
             onClick = mode.onMenu,
         )
     }
-    // Match other toolbar icons: 1.2dp stroke matches 1.35dp on 24vp scaled to 22dp.
+    // Optical height 18.dp — same as back / menu / home glyphs at 24.dp.
     // Private tab: filled gray chip (light/dark tokens) so incognito is obvious at a glance.
     ToolbarSlot {
         val private = mode.isPrivateTab
@@ -179,12 +179,7 @@ private fun androidx.compose.foundation.layout.RowScope.BrowseSlots(mode: Bottom
                 ),
             contentAlignment = Alignment.Center,
         ) {
-            BrowserIcon(
-                imageVector = EeIcons.Home,
-                contentDescription = str.home,
-                tint = EeColor.TextMuted,
-                size = 22.dp,
-            )
+            ToolbarHomeGlyph(contentDescription = str.home)
         }
     }
 }
@@ -197,6 +192,7 @@ private fun androidx.compose.foundation.layout.RowScope.MenuSlots(mode: BottomTo
             imageVector = EeIcons.Share,
             contentDescription = str.share,
             onClick = mode.onShare,
+            enabled = mode.pageActionsEnabled,
         )
     }
     ToolbarSlot {
@@ -207,14 +203,14 @@ private fun androidx.compose.foundation.layout.RowScope.MenuSlots(mode: BottomTo
         )
     }
     ToolbarSlot {
-        ToolbarIcon(
-            imageVector = EeIcons.Menu,
+        ToolbarMenuButton(
             contentDescription = str.closeMenu,
             onClick = mode.onCloseMenu,
         )
     }
     ToolbarSlot {
         FavoriteToolbarButton(
+            enabled = mode.pageActionsEnabled,
             onFavorite = mode.onFavorite,
             onFavoriteToHome = mode.onFavoriteToHome,
         )
@@ -247,16 +243,19 @@ private fun androidx.compose.foundation.layout.RowScope.ToolbarSlot(
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun FavoriteToolbarButton(
+    enabled: Boolean,
     onFavorite: () -> Unit,
     onFavoriteToHome: () -> Unit,
 ) {
     var menuOpen by remember { mutableStateOf(false) }
     val str = LocalEeStrings.current
+    val tint = if (enabled) EeColor.TextMuted else EeColor.TextMuted.copy(alpha = 0.35f)
     Box {
         Box(
             modifier = Modifier
                 .size(36.dp)
                 .combinedClickable(
+                    enabled = enabled,
                     role = Role.Button,
                     onClick = onFavorite,
                     onLongClick = { menuOpen = true },
@@ -266,12 +265,12 @@ private fun FavoriteToolbarButton(
             BrowserIcon(
                 imageVector = EeIcons.StarOutline,
                 contentDescription = str.favorite,
-                tint = EeColor.TextMuted,
-                size = 22.dp,
+                tint = tint,
+                size = 24.dp,
             )
         }
         DropdownMenu(
-            expanded = menuOpen,
+            expanded = menuOpen && enabled,
             onDismissRequest = { menuOpen = false },
             containerColor = EeColor.SurfaceContainerLowest,
         ) {
@@ -316,6 +315,53 @@ private fun FavoriteToolbarButton(
 }
 
 @Composable
+private fun ToolbarHomeGlyph(contentDescription: String) {
+    Box(contentAlignment = Alignment.Center) {
+        BrowserIcon(
+            imageVector = EeIcons.HomeRing,
+            contentDescription = contentDescription,
+            tint = EeColor.TextMuted,
+            size = 24.dp,
+        )
+        BrowserIcon(
+            imageVector = EeIcons.HomeDot,
+            contentDescription = null,
+            tint = EeColor.HomeDot,
+            size = 24.dp,
+        )
+    }
+}
+
+@Composable
+private fun ToolbarMenuButton(
+    contentDescription: String,
+    onClick: () -> Unit,
+) {
+    Box(
+        modifier = Modifier
+            .size(36.dp)
+            .clickable(
+                role = Role.Button,
+                onClick = onClick,
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        BrowserIcon(
+            imageVector = EeIcons.MenuOuter,
+            contentDescription = contentDescription,
+            tint = EeColor.TextMuted,
+            size = 24.dp,
+        )
+        BrowserIcon(
+            imageVector = EeIcons.MenuMid,
+            contentDescription = null,
+            tint = EeColor.MenuMid,
+            size = 24.dp,
+        )
+    }
+}
+
+@Composable
 private fun ToolbarIcon(
     imageVector: ImageVector,
     contentDescription: String,
@@ -329,5 +375,6 @@ private fun ToolbarIcon(
         onClick = onClick,
         enabled = enabled,
         tint = tint,
+        iconSize = 24.dp,
     )
 }

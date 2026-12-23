@@ -25,7 +25,10 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -34,8 +37,10 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -116,10 +121,35 @@ fun AddressBar(
 
             if (isEditing) {
                 val focusRequester = remember { FocusRequester() }
-                LaunchedEffect(Unit) { focusRequester.requestFocus() }
+                var fieldValue by remember {
+                    mutableStateOf(
+                        TextFieldValue(
+                            text = editText,
+                            selection = TextRange(0, editText.length),
+                        ),
+                    )
+                }
+                LaunchedEffect(Unit) {
+                    focusRequester.requestFocus()
+                    // Some IME stacks collapse the caret after focus; keep the URL fully selected.
+                    fieldValue = fieldValue.copy(
+                        selection = TextRange(0, fieldValue.text.length),
+                    )
+                }
+                LaunchedEffect(editText) {
+                    if (editText != fieldValue.text) {
+                        fieldValue = TextFieldValue(
+                            text = editText,
+                            selection = TextRange(editText.length),
+                        )
+                    }
+                }
                 BasicTextField(
-                    value = editText,
-                    onValueChange = onEditTextChange,
+                    value = fieldValue,
+                    onValueChange = { next ->
+                        fieldValue = next
+                        if (next.text != editText) onEditTextChange(next.text)
+                    },
                     singleLine = true,
                     textStyle = EeTypography.bodyMedium.copy(color = EeColor.TextPrimary),
                     cursorBrush = SolidColor(EeColor.Accent),
@@ -127,14 +157,14 @@ fun AddressBar(
                         keyboardType = KeyboardType.Uri,
                         imeAction = ImeAction.Go,
                     ),
-                    keyboardActions = KeyboardActions(onGo = { onSubmit(editText) }),
+                    keyboardActions = KeyboardActions(onGo = { onSubmit(fieldValue.text) }),
                     modifier = Modifier
                         .weight(1f)
                         .focusRequester(focusRequester)
                         .padding(vertical = EeSpacing.Xs),
                     decorationBox = { inner ->
                         Box(contentAlignment = Alignment.CenterStart) {
-                            if (editText.isEmpty()) {
+                            if (fieldValue.text.isEmpty()) {
                                 Text(
                                     text = str.searchOrUrlHint,
                                     style = EeTypography.bodyMedium.copy(color = EeColor.TextMuted),

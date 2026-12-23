@@ -20,6 +20,7 @@ import com.ee.browser.core.navigation.BrowserController
 import com.ee.browser.core.navigation.UrlRouter
 import com.ee.browser.core.security.SslState
 import com.ee.browser.feature.adblock.AdBlockEngine
+import com.ee.browser.feature.adblock.ElementMarkHelper
 import com.ee.browser.feature.night.NightModeController
 import com.ee.browser.feature.ua.UaManager
 import com.ee.browser.ui.theme.EeStr
@@ -35,6 +36,8 @@ class WebViewManager(
     private val adBlockEngine: AdBlockEngine,
     private val nightModeController: NightModeController,
 ) : BrowserController {
+
+    private val elementMarkHelper = ElementMarkHelper(context)
 
     private val appContext = context.applicationContext
     private val webViews = linkedMapOf<String, WebView>()
@@ -117,6 +120,15 @@ class WebViewManager(
     /** `window.close()` from a popup WebView. */
     var onClosePopupWindow: ((tabId: String) -> Unit)? = null
 
+    /** Find-in-page results for the active tab. [activeMatchOrdinal] is 0-based. */
+    var onFindResult: (
+        (
+            activeMatchOrdinal: Int,
+            numberOfMatches: Int,
+            isDoneCounting: Boolean,
+        ) -> Unit
+    )? = null
+
     /**
      * Video-play gesture followed by a main-frame navigation (ad jump).
      * Return true if a new tab was opened for [url].
@@ -129,6 +141,54 @@ class WebViewManager(
     fun getWebView(tabId: String): WebView? = webViews[tabId]
 
     fun allWebViews(): Collection<WebView> = webViews.values
+
+    fun findAllInPage(query: String) {
+        val webView = activeTabId?.let { webViews[it] } ?: return
+        if (query.isBlank()) {
+            webView.clearMatches()
+            onFindResult?.invoke(0, 0, true)
+            return
+        }
+        webView.findAllAsync(query)
+    }
+
+    fun findNextInPage(forward: Boolean) {
+        activeTabId?.let { webViews[it] }?.findNext(forward)
+    }
+
+    fun clearFindMatches() {
+        webViews.values.forEach { it.clearMatches() }
+        onFindResult?.invoke(0, 0, true)
+    }
+
+    fun startElementMarkPicker() {
+        val tabId = activeTabId ?: return
+        val webView = webViews[tabId] ?: return
+        val privateSession = states[tabId]?.isPrivate == true
+        elementMarkHelper.bindPending(webView, privateSession)
+        elementMarkHelper.startPicker(webView)
+    }
+
+    fun stopElementMarkPicker() {
+        elementMarkHelper.stopPicker(null)
+        webViews.values.forEach { elementMarkHelper.stopPicker(it) }
+    }
+
+    fun elementMarkCount(): Int {
+        val tabId = activeTabId ?: return 0
+        val webView = webViews[tabId] ?: return 0
+        return elementMarkHelper.markCount(webView.url, states[tabId]?.isPrivate == true)
+    }
+
+    fun clearElementMarks() {
+        val tabId = activeTabId ?: return
+        val webView = webViews[tabId] ?: return
+        elementMarkHelper.clearMarks(webView, webView.url, states[tabId]?.isPrivate == true)
+    }
+
+    fun setOnElementMarked(listener: (() -> Unit)?) {
+        elementMarkHelper.onMarked = listener
+    }
 
     fun setActiveTab(tabId: String) {
         activeTabId = tabId
@@ -258,14 +318,23 @@ class WebViewManager(
             nightModeController.applyBaseSettings(this)
 
             addJavascriptInterface(VideoNavHelper.bridgeFor(tabId), "EeVideoNav")
+            addJavascriptInterface(elementMarkHelper.bridge(), "EeAdMark")
+            adBlockEngine.setupWebView(this)
 
             webViewClient = EeWebViewClient(
                 tabId = tabId,
                 onEvent = ::handleEvent,
-                shouldBlock = { uri -> adBlockEngine.shouldBlock(uri) },
-                onPageReady = { view, _ ->
+                interceptRequest = { view, request -> adBlockEngine.intercept(view, request) },
+                onPageStartedFilter = { view, url -> adBlockEngine.performScript(view, url) },
+                onPageReady = { view, url ->
                     nightModeController.applyPageNightIfNeeded(view)
                     VideoNavHelper.installHooks(view)
+                    val privateSession = states[tabId]?.isPrivate == true
+                    elementMarkHelper.applySavedMarks(view, url, privateSession)
+                    if (elementMarkHelper.pickerActive && tabId == activeTabId) {
+                        elementMarkHelper.bindPending(view, privateSession)
+                        elementMarkHelper.startPicker(view)
+                    }
                 },
                 onExternalUri = { uri ->
                     onExternalUri?.invoke(uri)
@@ -293,6 +362,11 @@ class WebViewManager(
                     onClosePopupWindow?.invoke(tabId)
                 },
             )
+            setFindListener { activeMatchOrdinal, numberOfMatches, isDoneCounting ->
+                if (tabId == activeTabId) {
+                    onFindResult?.invoke(activeMatchOrdinal, numberOfMatches, isDoneCounting)
+                }
+            }
             setDownloadListener { url, userAgent, contentDisposition, mimeType, contentLength ->
                 onDownloadRequested?.invoke(
                     url,

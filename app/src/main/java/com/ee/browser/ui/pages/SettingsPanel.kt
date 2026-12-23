@@ -52,6 +52,7 @@ fun SettingsPanel(
     onUaMode: (UaMode) -> Unit,
     onCustomUa: (String) -> Unit,
     onAdBlock: (Boolean) -> Unit,
+    onAdBlockAutoUpdate: (Boolean) -> Unit,
     onReloadAdRules: () -> Unit,
     onClearCache: () -> Unit,
     onRefreshCacheSize: () -> Unit,
@@ -94,6 +95,7 @@ fun SettingsPanel(
             adRuleCount = adRuleCount,
             onBack = { page = SettingsPage.Root },
             onAdBlock = onAdBlock,
+            onAdBlockAutoUpdate = onAdBlockAutoUpdate,
             onReloadAdRules = onReloadAdRules,
         )
         SettingsPage.Privacy -> SettingsPrivacyDetail(
@@ -258,6 +260,7 @@ private fun SettingsAdBlockDetail(
     adRuleCount: Int,
     onBack: () -> Unit,
     onAdBlock: (Boolean) -> Unit,
+    onAdBlockAutoUpdate: (Boolean) -> Unit,
     onReloadAdRules: () -> Unit,
 ) {
     val str = LocalEeStrings.current
@@ -267,6 +270,13 @@ private fun SettingsAdBlockDetail(
             subtitle = str.adBlockSubtitle,
             checked = settings.adBlockEnabled,
             onCheckedChange = onAdBlock,
+        )
+        HorizontalDivider(thickness = EeSpacing.Hairline, color = EeColor.Hairline)
+        BrowserSwitchRow(
+            title = str.adBlockAutoUpdate,
+            subtitle = str.adBlockAutoUpdateHint,
+            checked = settings.adBlockAutoUpdate,
+            onCheckedChange = onAdBlockAutoUpdate,
         )
         HorizontalDivider(thickness = EeSpacing.Hairline, color = EeColor.Hairline)
         Row(

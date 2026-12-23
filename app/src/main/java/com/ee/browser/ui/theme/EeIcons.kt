@@ -39,18 +39,19 @@ object EeIcons {
     }.build()
 
     val ArrowBack: ImageVector by lazy {
+        // Optical height ≈ 18vp (matches tab badge / home ring).
         thinIcon("ArrowBack", autoMirror = true) {
-            moveTo(15f, 5.5f)
-            lineTo(8.5f, 12f)
-            lineTo(15f, 18.5f)
+            moveTo(16.16f, 3.68f)
+            lineTo(7.84f, 12f)
+            lineTo(16.16f, 20.32f)
         }
     }
 
     val ArrowForward: ImageVector by lazy {
         thinIcon("ArrowForward", autoMirror = true) {
-            moveTo(9f, 5.5f)
-            lineTo(15.5f, 12f)
-            lineTo(9f, 18.5f)
+            moveTo(7.84f, 3.68f)
+            lineTo(16.16f, 12f)
+            lineTo(7.84f, 20.32f)
         }
     }
 
@@ -62,41 +63,45 @@ object EeIcons {
         }
     }
 
-    val Home: ImageVector by lazy {
+    val HomeRing: ImageVector by lazy {
+        thinIcon("HomeRing") {
+            moveTo(20.33f, 12f)
+            arcTo(8.33f, 8.33f, 0f, isMoreThanHalf = true, isPositiveArc = true, 3.67f, 12f)
+            arcTo(8.33f, 8.33f, 0f, isMoreThanHalf = true, isPositiveArc = true, 20.33f, 12f)
+        }
+    }
+
+    val HomeDot: ImageVector by lazy {
         ImageVector.Builder(
-            name = "Home",
+            name = "HomeDot",
             defaultWidth = 24.dp,
             defaultHeight = 24.dp,
             viewportWidth = 24f,
             viewportHeight = 24f,
         ).apply {
-            path(
-                fill = null,
-                stroke = SolidColor(Color.Black),
-                strokeLineWidth = STROKE_WIDTH,
-                strokeLineCap = StrokeCap.Round,
-                strokeLineJoin = StrokeJoin.Round,
-            ) {
-                moveTo(20.8f, 12f)
-                arcTo(8.8f, 8.8f, 0f, isMoreThanHalf = true, isPositiveArc = true, 3.2f, 12f)
-                arcTo(8.8f, 8.8f, 0f, isMoreThanHalf = true, isPositiveArc = true, 20.8f, 12f)
-            }
             path(fill = SolidColor(Color.Black)) {
-                moveTo(13.8f, 12f)
-                arcTo(1.8f, 1.8f, 0f, isMoreThanHalf = true, isPositiveArc = true, 10.2f, 12f)
-                arcTo(1.8f, 1.8f, 0f, isMoreThanHalf = true, isPositiveArc = true, 13.8f, 12f)
+                moveTo(13.7f, 12f)
+                arcTo(1.7f, 1.7f, 0f, isMoreThanHalf = true, isPositiveArc = true, 10.3f, 12f)
+                arcTo(1.7f, 1.7f, 0f, isMoreThanHalf = true, isPositiveArc = true, 13.7f, 12f)
             }
         }.build()
     }
 
-    val Menu: ImageVector by lazy {
-        thinIcon("Menu") {
-            moveTo(4.5f, 7f)
-            horizontalLineTo(19.5f)
-            moveTo(4.5f, 12f)
-            horizontalLineTo(19.5f)
-            moveTo(4.5f, 17f)
-            horizontalLineTo(19.5f)
+    val MenuOuter: ImageVector by lazy {
+        // Horizontal bars read taller than chevrons/rings at the same box;
+        // inset ~1vp so the hamburger optically matches the 18.dp row.
+        thinIcon("MenuOuter") {
+            moveTo(4.2f, 4.2f)
+            horizontalLineTo(19.8f)
+            moveTo(4.2f, 19.8f)
+            horizontalLineTo(19.8f)
+        }
+    }
+
+    val MenuMid: ImageVector by lazy {
+        thinIcon("MenuMid") {
+            moveTo(4.2f, 12f)
+            horizontalLineTo(19.8f)
         }
     }
 
@@ -115,6 +120,27 @@ object EeIcons {
             verticalLineTo(18.5f)
             moveTo(5.5f, 12f)
             horizontalLineTo(18.5f)
+        }
+    }
+
+    val MarkAd: ImageVector by lazy {
+        thinIcon("MarkAd") {
+            moveTo(5.5f, 8.5f)
+            lineTo(5.5f, 5.5f)
+            lineTo(8.5f, 5.5f)
+            moveTo(15.5f, 5.5f)
+            lineTo(18.5f, 5.5f)
+            lineTo(18.5f, 8.5f)
+            moveTo(18.5f, 15.5f)
+            lineTo(18.5f, 18.5f)
+            lineTo(15.5f, 18.5f)
+            moveTo(8.5f, 18.5f)
+            lineTo(5.5f, 18.5f)
+            lineTo(5.5f, 15.5f)
+            moveTo(9.2f, 12f)
+            horizontalLineTo(14.8f)
+            moveTo(12f, 9.2f)
+            verticalLineTo(14.8f)
         }
     }
 
@@ -338,6 +364,33 @@ object EeIcons {
                 close()
             }
         }.build()
+    }
+
+    val ArrowUp: ImageVector by lazy {
+        thinIcon("ArrowUp") {
+            moveTo(6.5f, 14.5f)
+            lineTo(12f, 9f)
+            lineTo(17.5f, 14.5f)
+        }
+    }
+
+    val ArrowDown: ImageVector by lazy {
+        thinIcon("ArrowDown") {
+            moveTo(6.5f, 9.5f)
+            lineTo(12f, 15f)
+            lineTo(17.5f, 9.5f)
+        }
+    }
+
+    val History: ImageVector by lazy {
+        thinIcon("History") {
+            moveTo(19.5f, 12f)
+            arcTo(7.5f, 7.5f, 0f, isMoreThanHalf = true, isPositiveArc = true, 4.5f, 12f)
+            arcTo(7.5f, 7.5f, 0f, isMoreThanHalf = true, isPositiveArc = true, 19.5f, 12f)
+            moveTo(12f, 8.2f)
+            verticalLineTo(12f)
+            lineTo(15.2f, 14.2f)
+        }
     }
 
     val MenuBook: ImageVector by lazy {

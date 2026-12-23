@@ -69,6 +69,9 @@ dependencies {
     implementation(libs.room.ktx)
     ksp(libs.room.compiler)
     implementation(libs.androidx.webkit)
+    implementation("com.github.Edsuns.AdblockAndroid:ad-filter:0.9.1")
+    // AdblockAndroid ships WorkManager 2.4.0, which crashes on targetSdk 31+ PendingIntent flags.
+    implementation(libs.androidx.work.runtime.ktx)
     implementation(libs.androidx.camera.camera2)
     implementation(libs.androidx.camera.lifecycle)
     implementation(libs.androidx.camera.view)

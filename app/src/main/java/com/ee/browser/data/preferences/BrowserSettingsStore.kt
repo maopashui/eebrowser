@@ -23,6 +23,7 @@ data class BrowserSettings(
     val uiNightMode: Boolean = false,
     val pageNightMode: Boolean = false,
     val adBlockEnabled: Boolean = true,
+    val adBlockAutoUpdate: Boolean = true,
     val searchEngine: SearchEngine = SearchEngine.Bing,
     val language: AppLanguage = AppLanguage.Zh,
     val clearOnExitHistory: Boolean = false,
@@ -44,6 +45,7 @@ class BrowserSettingsStore(
     private val uiNightKey = booleanPreferencesKey("ui_night")
     private val pageNightKey = booleanPreferencesKey("page_night")
     private val adBlockKey = booleanPreferencesKey("adblock_enabled")
+    private val adBlockAutoUpdateKey = booleanPreferencesKey("adblock_auto_update")
     private val searchEngineKey = stringPreferencesKey("search_engine_id")
     private val languageKey = stringPreferencesKey("app_language")
     private val clearOnExitHistoryKey = booleanPreferencesKey("clear_on_exit_history")
@@ -64,6 +66,7 @@ class BrowserSettingsStore(
             uiNightMode = prefs[uiNightKey] ?: false,
             pageNightMode = prefs[pageNightKey] ?: false,
             adBlockEnabled = prefs[adBlockKey] ?: true,
+            adBlockAutoUpdate = prefs[adBlockAutoUpdateKey] ?: true,
             searchEngine = SearchEngine.fromId(prefs[searchEngineKey].orEmpty()),
             language = AppLanguage.fromId(prefs[languageKey]),
             clearOnExitHistory = prefs[clearOnExitHistoryKey] ?: false,
@@ -92,6 +95,10 @@ class BrowserSettingsStore(
 
     suspend fun setAdBlockEnabled(enabled: Boolean) {
         context.browserSettingsStore.edit { it[adBlockKey] = enabled }
+    }
+
+    suspend fun setAdBlockAutoUpdate(enabled: Boolean) {
+        context.browserSettingsStore.edit { it[adBlockAutoUpdateKey] = enabled }
     }
 
     suspend fun setSearchEngine(engine: SearchEngine) {

@@ -12,13 +12,11 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import com.ee.browser.ui.theme.EeColor
-import com.ee.browser.ui.theme.EeSpacing
 
 /**
  * Morphs a search pill (and caret) from the home mid-page field into the top omnibox.
@@ -37,7 +35,6 @@ fun HomeSearchFlyOverlay(
     val caretWidth = with(density) { 2.dp.toPx() }
     val caretHeight = with(density) { 16.dp.toPx() }
     val caretInset = with(density) { 16.dp.toPx() }
-    val stroke = with(density) { EeSpacing.ThinBorder.toPx() }
 
     Canvas(
         modifier = modifier
@@ -58,17 +55,10 @@ fun HomeSearchFlyOverlay(
         val origin = Offset(localLeft, localTop)
 
         drawRoundRect(
-            color = EeColor.SurfaceContainerLowest,
+            color = EeColor.SurfaceContainerLow,
             topLeft = origin,
             size = localSize,
             cornerRadius = CornerRadius(corner, corner),
-        )
-        drawRoundRect(
-            color = EeColor.HairlineStrong,
-            topLeft = origin,
-            size = localSize,
-            cornerRadius = CornerRadius(corner, corner),
-            style = Stroke(width = stroke),
         )
 
         // Caret travels with the pill, slightly delayed so it “lands” into the top field.

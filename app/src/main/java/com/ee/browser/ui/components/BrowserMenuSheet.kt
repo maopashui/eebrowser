@@ -43,6 +43,9 @@ import com.ee.browser.ui.theme.LocalEeStrings
 
 enum class BrowserMenuAction {
     BookmarksHistory,
+    History,
+    PageSearch,
+    MarkAd,
     DesktopUa,
     Downloads,
     NightMode,
@@ -57,14 +60,32 @@ data class BrowserMenuItem(
     val action: BrowserMenuAction,
     val label: String,
     val icon: ImageVector,
+    val enabled: Boolean = true,
 )
 
 /**
  * Menu grid items. UA cell shows the *target* mode:
  * desktop active → phone icon (“手机版”); otherwise computer (“桌面版”).
  */
-private fun menuItems(str: EeStrings, isDesktopUa: Boolean): List<BrowserMenuItem> = listOf(
+private fun menuItems(
+    str: EeStrings,
+    isDesktopUa: Boolean,
+    pageSearchEnabled: Boolean,
+): List<BrowserMenuItem> = listOf(
     BrowserMenuItem(BrowserMenuAction.BookmarksHistory, str.bookmarksHistory, EeIcons.MenuBook),
+    BrowserMenuItem(BrowserMenuAction.History, str.history, EeIcons.History),
+    BrowserMenuItem(
+        action = BrowserMenuAction.PageSearch,
+        label = str.pageSearch,
+        icon = EeIcons.Search,
+        enabled = pageSearchEnabled,
+    ),
+    BrowserMenuItem(
+        action = BrowserMenuAction.MarkAd,
+        label = str.markAd,
+        icon = EeIcons.MarkAd,
+        enabled = pageSearchEnabled,
+    ),
     BrowserMenuItem(
         action = BrowserMenuAction.DesktopUa,
         label = if (isDesktopUa) str.mobileSite else str.desktopSite,
@@ -87,6 +108,7 @@ fun BrowserMenuDrawer(
     onDismissRequest: () -> Unit,
     onAction: (BrowserMenuAction) -> Unit,
     isDesktopUa: Boolean = false,
+    pageSearchEnabled: Boolean = true,
 ) {
     AnimatedVisibility(
         visible = visible,
@@ -139,7 +161,11 @@ fun BrowserMenuDrawer(
                         )
                     }
 
-                    val rows = menuItems(LocalEeStrings.current, isDesktopUa).chunked(5)
+                    val rows = menuItems(
+                        LocalEeStrings.current,
+                        isDesktopUa,
+                        pageSearchEnabled,
+                    ).chunked(5)
                     rows.forEach { row ->
                         Row(
                             modifier = Modifier
@@ -151,6 +177,7 @@ fun BrowserMenuDrawer(
                                 MenuGridCell(
                                     item = item,
                                     onClick = {
+                                        if (!item.enabled) return@MenuGridCell
                                         onAction(item.action)
                                         onDismissRequest()
                                     },
@@ -174,9 +201,10 @@ private fun MenuGridCell(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val enabled = item.enabled
     Column(
         modifier = modifier
-            .clickable(onClick = onClick)
+            .clickable(enabled = enabled, onClick = onClick)
             .padding(vertical = EeSpacing.Xs),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -184,7 +212,7 @@ private fun MenuGridCell(
         BrowserIcon(
             imageVector = item.icon,
             contentDescription = item.label,
-            tint = EeColor.TextPrimary,
+            tint = if (enabled) EeColor.TextPrimary else EeColor.TextMuted.copy(alpha = 0.45f),
             size = 24.dp,
         )
         Text(
@@ -192,7 +220,11 @@ private fun MenuGridCell(
             style = EeTypography.labelMedium.copy(
                 fontSize = 11.sp,
                 lineHeight = 16.sp,
-                color = EeColor.OnSurfaceVariant,
+                color = if (enabled) {
+                    EeColor.OnSurfaceVariant
+                } else {
+                    EeColor.TextMuted.copy(alpha = 0.45f)
+                },
                 platformStyle = PlatformTextStyle(includeFontPadding = false),
                 lineHeightStyle = LineHeightStyle(
                     alignment = LineHeightStyle.Alignment.Center,

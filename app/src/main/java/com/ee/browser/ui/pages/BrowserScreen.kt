@@ -32,18 +32,20 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.HorizontalDivider
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -54,11 +56,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.unit.IntOffset
-import kotlin.math.roundToInt
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -95,6 +94,8 @@ import com.ee.browser.ui.components.BrowserMenuAction
 import com.ee.browser.ui.components.BrowserMenuDrawer
 import com.ee.browser.ui.components.ErrorPage
 import com.ee.browser.ui.components.ExternalAppSheet
+import com.ee.browser.ui.components.ElementMarkBar
+import com.ee.browser.ui.components.FindInPageBar
 import com.ee.browser.ui.components.HomeSearchFlyOverlay
 import com.ee.browser.ui.components.OmniboxSuggestPage
 import com.ee.browser.ui.components.SlowLoadHint
@@ -180,6 +181,13 @@ private fun BrowserScreenContent(
     var topOmniboxBounds by remember { mutableStateOf(Rect.Zero) }
     var searchFlyProgress by remember { mutableFloatStateOf(-1f) }
     var isSearchFlying by remember { mutableStateOf(false) }
+    var findInPageOpen by remember { mutableStateOf(false) }
+    var findQuery by remember { mutableStateOf("") }
+    var findActiveMatch by remember { mutableIntStateOf(0) }
+    var findMatchCount by remember { mutableIntStateOf(0) }
+    var markPickerOpen by remember { mutableStateOf(false) }
+    var markCount by remember { mutableIntStateOf(0) }
+    var confirmReleaseMarks by remember { mutableStateOf(false) }
     var pendingFilePathCallback by remember {
         mutableStateOf<ValueCallback<Array<Uri>>?>(null)
     }
@@ -235,6 +243,22 @@ private fun BrowserScreenContent(
             nightModeController = nightModeController,
         )
     }
+
+    fun closeFindInPage() {
+        findInPageOpen = false
+        findQuery = ""
+        findActiveMatch = 0
+        findMatchCount = 0
+        webViewManager.clearFindMatches()
+    }
+
+    fun closeMarkPicker() {
+        if (!markPickerOpen) return
+        markPickerOpen = false
+        confirmReleaseMarks = false
+        webViewManager.stopElementMarkPicker()
+    }
+
     val privacySessionManager = remember { PrivacySessionManager(webViewManager) }
     val browsingDataCleaner = remember {
         BrowsingDataCleaner(context, webViewManager, historyRepository)
@@ -385,6 +409,9 @@ private fun BrowserScreenContent(
     LaunchedEffect(settings.adBlockEnabled) {
         adBlockEngine.enabled = settings.adBlockEnabled
         if (settings.adBlockEnabled) adBlockEngine.ensureLoaded()
+    }
+    LaunchedEffect(settings.adBlockAutoUpdate) {
+        adBlockEngine.applyAutoUpdate(settings.adBlockAutoUpdate)
     }
 
     var fullscreenView by remember { mutableStateOf<View?>(null) }
@@ -660,6 +687,30 @@ private fun BrowserScreenContent(
         )
     }
 
+    LaunchedEffect(findInPageOpen, currentState.isHome, overlay, selectedTabId) {
+        if (findInPageOpen && (currentState.isHome || overlay != OverlayPanel.None)) {
+            closeFindInPage()
+        }
+    }
+
+    LaunchedEffect(markPickerOpen, currentState.isHome, overlay, selectedTabId) {
+        if (markPickerOpen && (currentState.isHome || overlay != OverlayPanel.None)) {
+            closeMarkPicker()
+        }
+    }
+
+    LaunchedEffect(
+        findInPageOpen,
+        findQuery,
+        selectedTabId,
+        currentState.url,
+        currentState.isLoading,
+    ) {
+        if (!findInPageOpen || currentState.isHome) return@LaunchedEffect
+        delay(160)
+        webViewManager.findAllInPage(findQuery)
+    }
+
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner, webViewManager) {
         val observer = LifecycleEventObserver { _, event ->
@@ -720,6 +771,8 @@ private fun BrowserScreenContent(
 
     fun selectTab(id: String) {
         val tab = tabManager.select(id) ?: return
+        closeFindInPage()
+        closeMarkPicker()
         webViewManager.ensureTab(tab.id, tab.isPrivate)
         webViewManager.setActiveTab(tab.id)
         if (!tab.isHome && tab.url.isNotBlank() && webViewManager.getWebView(tab.id) == null) {
@@ -734,6 +787,8 @@ private fun BrowserScreenContent(
         webViewManager.setActiveTab(tab.id)
         webViewManager.loadUrl(raw, searchEngine.queryTemplate)
         isEditing = false
+        closeFindInPage()
+        closeMarkPicker()
         showTabs = false
         overlay = OverlayPanel.None
     }
@@ -890,6 +945,13 @@ private fun BrowserScreenContent(
     }
 
     LaunchedEffect(Unit) {
+        webViewManager.onFindResult = { ordinal, count, _ ->
+            findMatchCount = count
+            findActiveMatch = if (count > 0) ordinal + 1 else 0
+        }
+        webViewManager.setOnElementMarked {
+            markCount = webViewManager.elementMarkCount()
+        }
         webViewManager.onCreatePopupWindow = popup@{ openerId, _, resultMsg ->
             val childId = openChildTab(openerId, url = null, closeOnBack = true)
                 ?: return@popup false
@@ -976,15 +1038,6 @@ private fun BrowserScreenContent(
     }
 
     var lastBackPressAt by remember { mutableStateOf(0L) }
-    var topBarCollapsePx by remember { mutableFloatStateOf(0f) }
-    val density = LocalDensity.current
-    val topBarHeightPx = remember(density) {
-        with(density) { (EeSpacing.OmniboxHeight + EeSpacing.ThinBorder).toPx() }
-    }
-
-    LaunchedEffect(selectedTabId, currentState.isHome) {
-        topBarCollapsePx = 0f
-    }
 
     BackHandler {
         when {
@@ -994,8 +1047,11 @@ private fun BrowserScreenContent(
             pendingDownload != null -> pendingDownload = null
             showSearchPicker -> showSearchPicker = false
             showExitConfirm -> showExitConfirm = false
+            confirmReleaseMarks -> confirmReleaseMarks = false
             showMenu -> showMenu = false
             showTabs -> showTabs = false
+            findInPageOpen -> closeFindInPage()
+            markPickerOpen -> closeMarkPicker()
             isEditing -> isEditing = false
             overlay != OverlayPanel.None -> overlay = OverlayPanel.None
             handleBrowseBack() -> Unit
@@ -1037,7 +1093,7 @@ private fun BrowserScreenContent(
                 ),
         )
 
-        // Home keeps a normal in-flow address bar (no collapse).
+        // Home keeps a normal in-flow address bar.
         if (overlay == OverlayPanel.None && currentState.isHome) {
             AddressBar(
                 title = "",
@@ -1061,7 +1117,41 @@ private fun BrowserScreenContent(
                 onScanClick = { openBarcodeScanner() },
                 onOmniboxBoundsInWindow = { topOmniboxBounds = it },
             )
-            HorizontalDivider(thickness = EeSpacing.ThinBorder, color = EeColor.Hairline)
+        }
+
+        // Browse keeps the address bar in-flow.
+        if (overlay == OverlayPanel.None && !currentState.isHome) {
+            AddressBar(
+                title = when {
+                    currentState.errorMessage != null ->
+                        EeStr.value.pageLoadFailedTitle
+                    currentState.title.isNotBlank() -> currentState.title
+                    else -> currentState.url
+                },
+                url = currentState.url,
+                isEditing = isEditing,
+                editText = editText,
+                sslState = when (currentState.sslState) {
+                    SslState.Secure -> SslDisplayState.Secure
+                    SslState.Insecure -> SslDisplayState.Insecure
+                    SslState.None -> SslDisplayState.None
+                },
+                isLoading = currentState.isLoading,
+                loadingProgress = currentState.progress,
+                isHomePage = false,
+                onStartEdit = {
+                    closeFindInPage()
+                    closeMarkPicker()
+                    isEditing = true
+                    editText = currentState.url
+                },
+                onEditTextChange = { editText = it },
+                onSubmit = { navigate(it) },
+                onCancelEdit = { isEditing = false },
+                onReload = { webViewManager.reload() },
+                onStopLoading = { webViewManager.stopLoading() },
+                onSearchEngineClick = { showSearchPicker = true },
+            )
         }
 
         Box(
@@ -1071,7 +1161,6 @@ private fun BrowserScreenContent(
                 .clipToBounds()
                 .background(EeColor.SurfaceContainerLowest),
         ) {
-            val forceExpanded = isEditing || currentState.isHome
             when (overlay) {
                 OverlayPanel.Library -> {
                     BookmarksHistoryPanel(
@@ -1227,11 +1316,14 @@ private fun BrowserScreenContent(
                                 ).show()
                             }
                         },
+                        onAdBlockAutoUpdate = { enabled ->
+                            scope.launch { settingsStore.setAdBlockAutoUpdate(enabled) }
+                        },
                         onReloadAdRules = {
-                            adBlockEngine.reloadRules()
+                            adBlockEngine.updateSubscriptions()
                             Toast.makeText(
                                 context,
-                                "已加载 ${adBlockEngine.ruleCount()} 条规则",
+                                "正在更新过滤规则",
                                 Toast.LENGTH_SHORT,
                             ).show()
                         },
@@ -1340,10 +1432,6 @@ private fun BrowserScreenContent(
                             Box(modifier = Modifier.fillMaxSize()) {
                                 WebViewHost(
                                     webView = webView,
-                                    barHeightPx = topBarHeightPx,
-                                    forceExpanded = forceExpanded,
-                                    collapseResetKey = selectedTabId,
-                                    onTopBarCollapsePx = { topBarCollapsePx = it },
                                     onSwipeBack = { handleBrowseBack() },
                                     onSwipeForward = { webViewManager.goForward() },
                                     onPullRefresh = { webViewManager.reload() },
@@ -1369,55 +1457,6 @@ private fun BrowserScreenContent(
                         }
                     }
 
-                    // Browse address bar overlays content; locked to WebView.translationY
-                    // as one rigid block. Read collapse only inside graphicsLayer so
-                    // scroll frames don't recompose this whole subtree.
-                    if (overlay == OverlayPanel.None && !currentState.isHome) {
-                        Column(
-                            modifier = Modifier
-                                .align(Alignment.TopCenter)
-                                .fillMaxWidth()
-                                .graphicsLayer {
-                                    translationY = if (forceExpanded) 0f else -topBarCollapsePx
-                                }
-                                .background(EeColor.SurfaceContainerLowest),
-                        ) {
-                            AddressBar(
-                                title = when {
-                                    currentState.errorMessage != null ->
-                                        EeStr.value.pageLoadFailedTitle
-                                    currentState.title.isNotBlank() -> currentState.title
-                                    else -> currentState.url
-                                },
-                                url = currentState.url,
-                                isEditing = isEditing,
-                                editText = editText,
-                                sslState = when (currentState.sslState) {
-                                    SslState.Secure -> SslDisplayState.Secure
-                                    SslState.Insecure -> SslDisplayState.Insecure
-                                    SslState.None -> SslDisplayState.None
-                                },
-                                isLoading = currentState.isLoading,
-                                loadingProgress = currentState.progress,
-                                isHomePage = false,
-                                onStartEdit = {
-                                    isEditing = true
-                                    editText = currentState.url
-                                },
-                                onEditTextChange = { editText = it },
-                                onSubmit = { navigate(it) },
-                                onCancelEdit = { isEditing = false },
-                                onReload = { webViewManager.reload() },
-                                onStopLoading = { webViewManager.stopLoading() },
-                                onSearchEngineClick = { showSearchPicker = true },
-                            )
-                            HorizontalDivider(
-                                thickness = EeSpacing.ThinBorder,
-                                color = EeColor.Hairline,
-                            )
-                        }
-                    }
-
                     TabSwitcherDrawer(
                         visible = showTabs,
                         tabs = visibleTabs,
@@ -1435,6 +1474,7 @@ private fun BrowserScreenContent(
                     BrowserMenuDrawer(
                         visible = showMenu,
                         isDesktopUa = currentTab?.useDesktopUa == true,
+                        pageSearchEnabled = !currentState.isHome,
                         onDismissRequest = { showMenu = false },
                         onAction = { action ->
                             showMenu = false
@@ -1442,6 +1482,26 @@ private fun BrowserScreenContent(
                                 BrowserMenuAction.BookmarksHistory -> {
                                     libraryTab = LibraryTab.Bookmarks
                                     overlay = OverlayPanel.Library
+                                }
+                                BrowserMenuAction.History -> {
+                                    libraryTab = LibraryTab.History
+                                    overlay = OverlayPanel.Library
+                                }
+                                BrowserMenuAction.PageSearch -> {
+                                    if (!currentState.isHome) {
+                                        closeMarkPicker()
+                                        isEditing = false
+                                        findInPageOpen = true
+                                    }
+                                }
+                                BrowserMenuAction.MarkAd -> {
+                                    if (!currentState.isHome) {
+                                        closeFindInPage()
+                                        isEditing = false
+                                        markPickerOpen = true
+                                        markCount = webViewManager.elementMarkCount()
+                                        webViewManager.startElementMarkPicker()
+                                    }
                                 }
                                 BrowserMenuAction.Downloads -> {
                                     overlay = OverlayPanel.Downloads
@@ -1535,11 +1595,38 @@ private fun BrowserScreenContent(
         }
 
         if (overlay == OverlayPanel.None) {
-            HorizontalDivider(thickness = EeSpacing.ThinBorder, color = EeColor.Hairline)
-            BottomToolbar(
-                mode = if (showMenu) {
-                    BottomToolbarMode.Menu(
+            val imeVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+            val showFindBar = findInPageOpen && !showMenu && !currentState.isHome
+            val showMarkBar = markPickerOpen && !showMenu && !currentState.isHome
+            if (showFindBar) {
+                FindInPageBar(
+                    query = findQuery,
+                    activeMatch = findActiveMatch,
+                    matchCount = findMatchCount,
+                    onQueryChange = { findQuery = it },
+                    onFindNext = { webViewManager.findNextInPage(forward = true) },
+                    onFindPrev = { webViewManager.findNextInPage(forward = false) },
+                    onClose = { closeFindInPage() },
+                    modifier = if (imeVisible) {
+                        Modifier.windowInsetsPadding(WindowInsets.ime)
+                    } else {
+                        Modifier
+                    },
+                )
+            }
+            if (showMarkBar) {
+                ElementMarkBar(
+                    markCount = markCount,
+                    onRelease = { confirmReleaseMarks = true },
+                    onDone = { closeMarkPicker() },
+                )
+            }
+            if (!(showFindBar && imeVisible)) {
+                BottomToolbar(
+                        mode = if (showMenu) {
+                            BottomToolbarMode.Menu(
                         isNightMode = settings.uiNightMode,
+                        pageActionsEnabled = !currentState.isHome,
                         onFavorite = {
                             showMenu = false
                             addFavorite(asShortcut = false)
@@ -1600,8 +1687,9 @@ private fun BrowserScreenContent(
                             showMenu = true
                         },
                     )
-                },
-            )
+                        },
+                    )
+            }
         }
     }
 
@@ -1665,6 +1753,21 @@ private fun BrowserScreenContent(
                 scope.launch { exitApp() }
             },
             onDismiss = { showExitConfirm = false },
+        )
+    }
+
+    if (confirmReleaseMarks) {
+        BrowserDialog(
+            title = EeStr.value.releaseAdMarksTitle,
+            message = EeStr.value.releaseAdMarksMessage,
+            confirmText = EeStr.value.releaseAdMarks,
+            confirmDestructive = true,
+            onConfirm = {
+                webViewManager.clearElementMarks()
+                markCount = 0
+                confirmReleaseMarks = false
+            },
+            onDismiss = { confirmReleaseMarks = false },
         )
     }
 
