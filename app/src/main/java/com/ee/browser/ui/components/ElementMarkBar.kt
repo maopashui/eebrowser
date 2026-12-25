@@ -10,6 +10,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ee.browser.ui.theme.EeColor
@@ -23,26 +24,32 @@ fun ElementMarkBar(
     onRelease: () -> Unit,
     onDone: () -> Unit,
     modifier: Modifier = Modifier,
+    containerColor: Color = Color.Unspecified,
+    contentColor: Color = Color.Unspecified,
+    mutedColor: Color = Color.Unspecified,
 ) {
     val str = LocalEeStrings.current
+    val barColor = if (containerColor != Color.Unspecified) containerColor else EeColor.SurfaceContainerLowest
+    val textColor = if (contentColor != Color.Unspecified) contentColor else EeColor.TextPrimary
+    val iconMuted = if (mutedColor != Color.Unspecified) mutedColor else EeColor.TextMuted
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .background(EeColor.SurfaceContainerLowest)
+            .background(barColor)
             .height(EeSpacing.OmniboxHeight)
             .padding(horizontal = EeSpacing.Md),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
             text = str.markAdHint,
-            style = EeTypography.bodyMedium.copy(color = EeColor.TextPrimary),
+            style = EeTypography.bodyMedium.copy(color = textColor),
             modifier = Modifier.weight(1f),
         )
         Text(
             text = str.releaseAdMarks,
             style = EeTypography.labelLarge.copy(
                 fontSize = 13.sp,
-                color = if (markCount > 0) EeColor.TextPrimary else EeColor.TextMuted.copy(alpha = 0.45f),
+                color = if (markCount > 0) textColor else iconMuted.copy(alpha = 0.45f),
             ),
             modifier = Modifier
                 .clickable(enabled = markCount > 0, onClick = onRelease)
@@ -50,7 +57,7 @@ fun ElementMarkBar(
         )
         Text(
             text = str.done,
-            style = EeTypography.labelLarge.copy(color = EeColor.TextPrimary),
+            style = EeTypography.labelLarge.copy(color = textColor),
             modifier = Modifier
                 .clickable(onClick = onDone)
                 .padding(horizontal = EeSpacing.Sm, vertical = EeSpacing.Xs),

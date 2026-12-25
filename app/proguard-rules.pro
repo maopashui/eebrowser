@@ -29,6 +29,9 @@
 -keepclassmembers class com.ee.browser.feature.adblock.ElementMarkHelper$Bridge {
     @android.webkit.JavascriptInterface <methods>;
 }
+-keepclassmembers class com.ee.browser.feature.pagemode.PageTextModeController$Bridge {
+    @android.webkit.JavascriptInterface <methods>;
+}
 
 # AdblockAndroid / JNI
 -keep class io.github.edsuns.** { *; }

@@ -5,6 +5,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -30,8 +31,9 @@ fun SlowLoadHint(
     Row(
         modifier = modifier
             .fillMaxWidth()
+            .height(EeSpacing.HintBarHeight)
             .background(EeColor.SurfaceContainer)
-            .padding(horizontal = EeSpacing.Md, vertical = EeSpacing.Sm),
+            .padding(horizontal = EeSpacing.Md),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(EeSpacing.Sm),
     ) {

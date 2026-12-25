@@ -201,6 +201,38 @@ object EeIcons {
         }
     }
 
+    val Subject: ImageVector by lazy {
+        thinIcon("Subject") {
+            moveTo(5.5f, 7f)
+            horizontalLineTo(18.5f)
+            moveTo(5.5f, 12f)
+            horizontalLineTo(18.5f)
+            moveTo(5.5f, 17f)
+            horizontalLineTo(14.5f)
+        }
+    }
+
+    val Reader: ImageVector by lazy {
+        thinIcon("Reader") {
+            moveTo(7f, 4.5f)
+            horizontalLineTo(17f)
+            curveTo(18.1f, 4.5f, 19f, 5.4f, 19f, 6.5f)
+            verticalLineTo(17.5f)
+            curveTo(19f, 18.6f, 18.1f, 19.5f, 17f, 19.5f)
+            horizontalLineTo(7f)
+            curveTo(5.9f, 19.5f, 5f, 18.6f, 5f, 17.5f)
+            verticalLineTo(6.5f)
+            curveTo(5f, 5.4f, 5.9f, 4.5f, 7f, 4.5f)
+            close()
+            moveTo(8.2f, 8.5f)
+            horizontalLineTo(15.8f)
+            moveTo(8.2f, 12f)
+            horizontalLineTo(15.8f)
+            moveTo(8.2f, 15.5f)
+            horizontalLineTo(13.2f)
+        }
+    }
+
     val PhotoLibrary: ImageVector by lazy {
         thinIcon("PhotoLibrary") {
             moveTo(5.5f, 7.5f)

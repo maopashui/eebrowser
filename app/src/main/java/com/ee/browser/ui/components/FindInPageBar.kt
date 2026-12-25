@@ -19,6 +19,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
@@ -39,9 +40,15 @@ fun FindInPageBar(
     onFindPrev: () -> Unit,
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
+    containerColor: Color = Color.Unspecified,
+    contentColor: Color = Color.Unspecified,
+    mutedColor: Color = Color.Unspecified,
 ) {
     val str = LocalEeStrings.current
     val focusRequester = remember { FocusRequester() }
+    val barColor = if (containerColor != Color.Unspecified) containerColor else EeColor.SurfaceContainerLowest
+    val textColor = if (contentColor != Color.Unspecified) contentColor else EeColor.TextPrimary
+    val iconMuted = if (mutedColor != Color.Unspecified) mutedColor else EeColor.TextMuted
     LaunchedEffect(Unit) { focusRequester.requestFocus() }
 
     val hasMatches = matchCount > 0
@@ -55,14 +62,14 @@ fun FindInPageBar(
         modifier = modifier
             .fillMaxWidth()
             .height(EeSpacing.OmniboxHeight)
-            .background(EeColor.SurfaceContainerLowest)
+            .background(barColor)
             .padding(horizontal = EeSpacing.Sm),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         BrowserIcon(
             imageVector = EeIcons.Search,
             contentDescription = null,
-            tint = EeColor.TextMuted,
+            tint = iconMuted,
             size = 18.dp,
         )
         Spacer(modifier = Modifier.width(EeSpacing.Sm))
@@ -70,7 +77,7 @@ fun FindInPageBar(
             value = query,
             onValueChange = onQueryChange,
             singleLine = true,
-            textStyle = EeTypography.bodyMedium.copy(color = EeColor.TextPrimary),
+            textStyle = EeTypography.bodyMedium.copy(color = textColor),
             cursorBrush = SolidColor(EeColor.Accent),
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
             keyboardActions = KeyboardActions(onSearch = { onFindNext() }),
@@ -82,7 +89,7 @@ fun FindInPageBar(
                     if (query.isEmpty()) {
                         Text(
                             text = str.findInPageHint,
-                            style = EeTypography.bodyMedium.copy(color = EeColor.TextMuted),
+                            style = EeTypography.bodyMedium.copy(color = iconMuted),
                         )
                     }
                     inner()
@@ -94,7 +101,7 @@ fun FindInPageBar(
                 text = countText,
                 style = EeTypography.labelMedium.copy(
                     fontSize = 12.sp,
-                    color = if (hasMatches) EeColor.TextMuted else EeColor.Error,
+                    color = if (hasMatches) iconMuted else EeColor.Error,
                 ),
                 modifier = Modifier.padding(horizontal = EeSpacing.Xs),
             )
@@ -104,6 +111,7 @@ fun FindInPageBar(
             contentDescription = str.findPrevMatch,
             onClick = onFindPrev,
             enabled = hasMatches,
+            tint = if (hasMatches) iconMuted else iconMuted.copy(alpha = 0.35f),
             iconSize = 18.dp,
             hitSize = 32.dp,
         )
@@ -112,6 +120,7 @@ fun FindInPageBar(
             contentDescription = str.findNextMatch,
             onClick = onFindNext,
             enabled = hasMatches,
+            tint = if (hasMatches) iconMuted else iconMuted.copy(alpha = 0.35f),
             iconSize = 18.dp,
             hitSize = 32.dp,
         )
@@ -119,7 +128,7 @@ fun FindInPageBar(
             imageVector = EeIcons.Close,
             contentDescription = str.close,
             onClick = onClose,
-            tint = EeColor.TextMuted,
+            tint = iconMuted,
             iconSize = 18.dp,
             hitSize = 32.dp,
         )

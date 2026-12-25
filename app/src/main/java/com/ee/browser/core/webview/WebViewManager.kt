@@ -3,6 +3,7 @@ package com.ee.browser.core.webview
 import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
@@ -22,8 +23,11 @@ import com.ee.browser.core.security.SslState
 import com.ee.browser.feature.adblock.AdBlockEngine
 import com.ee.browser.feature.adblock.ElementMarkHelper
 import com.ee.browser.feature.night.NightModeController
+import com.ee.browser.feature.pagemode.PageTextModeController
 import com.ee.browser.feature.ua.UaManager
 import com.ee.browser.ui.theme.EeStr
+import org.json.JSONArray
+import org.json.JSONTokener
 
 /**
  * Owns WebView instances (one per tab). UI talks through [BrowserController]
@@ -38,6 +42,19 @@ class WebViewManager(
 ) : BrowserController {
 
     private val elementMarkHelper = ElementMarkHelper(context)
+    private val pageTextModeController = PageTextModeController().also { controller ->
+        controller.onReaderNavigated = { tabId, url, title ->
+            if (states[tabId]?.isHome != true) {
+                updateState(tabId) {
+                    it.copy(
+                        url = url,
+                        title = title.ifBlank { it.title },
+                        isHome = false,
+                    )
+                }
+            }
+        }
+    }
 
     private val appContext = context.applicationContext
     private val webViews = linkedMapOf<String, WebView>()
@@ -190,6 +207,15 @@ class WebViewManager(
         elementMarkHelper.onMarked = listener
     }
 
+    fun scrollFocusedInputIntoView() {
+        val webView = activeTabId?.let { webViews[it] } ?: return
+        scrollFocusedInputIntoView(webView)
+    }
+
+    private fun scrollFocusedInputIntoView(webView: WebView) {
+        webView.evaluateJavascript(SCROLL_FOCUSED_INPUT_JS, null)
+    }
+
     fun setActiveTab(tabId: String) {
         activeTabId = tabId
         states[tabId]?.let(onStateChanged)
@@ -256,6 +282,51 @@ class WebViewManager(
         webViews.values.forEach { nightModeController.applyPageNightIfNeeded(it) }
     }
 
+    fun isTextModeEnabled(): Boolean = pageTextModeController.enabled
+
+    fun isTextModeKeepingUrl(): Boolean = pageTextModeController.keepingUrlChange
+
+    fun setOnTextModeHold(listener: ((Bitmap?) -> Unit)?) {
+        pageTextModeController.captureHoldFrame = { captureActiveWebView() }
+        pageTextModeController.onHoldFrame = listener
+    }
+
+    private fun captureActiveWebView(): Bitmap? {
+        val webView = activeTabId?.let { webViews[it] } ?: return null
+        val width = webView.width
+        val height = webView.height
+        if (width <= 0 || height <= 0) return null
+        return runCatching {
+            Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).also { bitmap ->
+                webView.draw(Canvas(bitmap))
+            }
+        }.getOrNull()
+    }
+
+    fun setTextMode(enabled: Boolean, reloadPages: Boolean) {
+        pageTextModeController.enabled = enabled
+        webViews.forEach { (tabId, view) ->
+            pageTextModeController.applyPageIfNeeded(view)
+            val state = states[tabId]
+            if (reloadPages && state != null && !state.isHome && !view.url.isNullOrBlank()) {
+                view.reload()
+            }
+        }
+    }
+
+    fun collectPageImages(onResult: (urls: List<String>, userAgent: String, referer: String) -> Unit) {
+        val webView = activeTabId?.let { webViews[it] }
+        if (webView == null) {
+            onResult(emptyList(), "", "")
+            return
+        }
+        val userAgent = webView.settings.userAgentString.orEmpty()
+        val referer = webView.url.orEmpty()
+        webView.evaluateJavascript(PageTextModeController.COLLECT_IMAGES_JS) { raw ->
+            onResult(parseImageUrls(raw), userAgent, referer)
+        }
+    }
+
     @SuppressLint("SetJavaScriptEnabled")
     fun onHostPaused() {
         webViews.values.forEach { view ->
@@ -281,6 +352,7 @@ class WebViewManager(
             if (uaChanged) {
                 uaManager.applyTo(existing, useDesktopUa)
             }
+            pageTextModeController.applySettings(existing)
             return existing
         }
 
@@ -316,10 +388,17 @@ class WebViewManager(
 
             uaManager.applyTo(this, useDesktopUa)
             nightModeController.applyBaseSettings(this)
+            pageTextModeController.applySettings(this)
 
             addJavascriptInterface(VideoNavHelper.bridgeFor(tabId), "EeVideoNav")
             addJavascriptInterface(elementMarkHelper.bridge(), "EeAdMark")
+            addJavascriptInterface(pageTextModeController.bridgeFor(tabId), "EeTextMode")
             adBlockEngine.setupWebView(this)
+            addOnLayoutChangeListener { view, _, _, _, bottom, _, _, _, oldBottom ->
+                if (bottom < oldBottom && view.hasFocus()) {
+                    view.post { scrollFocusedInputIntoView(view as WebView) }
+                }
+            }
 
             webViewClient = EeWebViewClient(
                 tabId = tabId,
@@ -328,6 +407,7 @@ class WebViewManager(
                 onPageStartedFilter = { view, url -> adBlockEngine.performScript(view, url) },
                 onPageReady = { view, url ->
                     nightModeController.applyPageNightIfNeeded(view)
+                    pageTextModeController.applyPageIfNeeded(view)
                     VideoNavHelper.installHooks(view)
                     val privateSession = states[tabId]?.isPrivate == true
                     elementMarkHelper.applySavedMarks(view, url, privateSession)
@@ -356,7 +436,11 @@ class WebViewManager(
                     onShowFileChooser?.invoke(callback, params) == true
                 },
                 onCreateWindow = { _, isUserGesture, resultMsg ->
-                    onCreatePopupWindow?.invoke(tabId, isUserGesture, resultMsg) == true
+                    if (pageTextModeController.enabled) {
+                        false
+                    } else {
+                        onCreatePopupWindow?.invoke(tabId, isUserGesture, resultMsg) == true
+                    }
                 },
                 onCloseWindow = {
                     onClosePopupWindow?.invoke(tabId)
@@ -805,6 +889,37 @@ class WebViewManager(
         private const val SLOW_LOAD_HINT_MS = 3_500L
         /** SPA / BFCache history restore may never fire PageFinished — force unveil. */
         private const val HISTORY_RESTORE_REVEAL_FALLBACK_MS = 350L
+        private val SCROLL_FOCUSED_INPUT_JS = """
+            (function(){
+              function focused(doc){
+                var el = doc && doc.activeElement;
+                while (el && (el.tagName === 'IFRAME' || el.tagName === 'FRAME')) {
+                  try {
+                    var inner = el.contentDocument;
+                    if (!inner) break;
+                    el = inner.activeElement;
+                  } catch (e) { break; }
+                }
+                return el;
+              }
+              var el = focused(document);
+              if (!el || el === document.body || el === document.documentElement) return;
+              var tag = (el.tagName || '').toLowerCase();
+              var editable = !!el.isContentEditable || tag === 'input' || tag === 'textarea' || tag === 'select';
+              if (!editable) return;
+              try {
+                el.scrollIntoView({block:'center', inline:'nearest'});
+              } catch (e) {
+                el.scrollIntoView(true);
+              }
+              var rect = el.getBoundingClientRect();
+              var viewH = (window.visualViewport && window.visualViewport.height) || window.innerHeight;
+              if (rect.bottom > viewH - 8 || rect.top < 8) {
+                var delta = rect.top - Math.max(24, (viewH - rect.height) / 2);
+                window.scrollBy(0, delta);
+              }
+            })();
+        """.trimIndent()
     }
 
     private fun handleEvent(event: WebViewEvent) {
@@ -1067,5 +1182,27 @@ class WebViewManager(
         if (next == current) return
         states[tabId] = next
         onStateChanged(next)
+    }
+
+    private fun parseImageUrls(raw: String?): List<String> {
+        if (raw.isNullOrBlank() || raw == "null") return emptyList()
+        val decoded = runCatching {
+            when (val value = JSONTokener(raw).nextValue()) {
+                is String -> value
+                is JSONArray -> return jsonArrayToList(value)
+                else -> raw
+            }
+        }.getOrDefault(raw)
+        val array = runCatching { JSONArray(decoded) }.getOrNull() ?: return emptyList()
+        return jsonArrayToList(array)
+    }
+
+    private fun jsonArrayToList(array: JSONArray): List<String> {
+        val urls = ArrayList<String>(array.length())
+        for (i in 0 until array.length()) {
+            val url = array.optString(i).trim()
+            if (url.isNotEmpty()) urls.add(url)
+        }
+        return urls
     }
 }

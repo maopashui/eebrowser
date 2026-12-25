@@ -34,6 +34,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -61,6 +62,7 @@ private enum class LeadingIconKind {
     Secure,
     Insecure,
     Loading,
+    Reader,
     None,
 }
 
@@ -89,11 +91,18 @@ fun AddressBar(
     modifier: Modifier = Modifier,
     /** Home tab: search affordance + hint, no refresh/stop control. */
     isHomePage: Boolean = false,
+    textMode: Boolean = false,
+    containerColor: Color = Color.Unspecified,
+    contentColor: Color = Color.Unspecified,
+    mutedColor: Color = Color.Unspecified,
     onScanClick: (() -> Unit)? = null,
     onOmniboxBoundsInWindow: ((Rect) -> Unit)? = null,
 ) {
     val str = LocalEeStrings.current
-    Column(modifier = modifier.fillMaxWidth().background(EeColor.SurfaceContainerLowest)) {
+    val barColor = if (containerColor.isSpecified()) containerColor else EeColor.SurfaceContainerLowest
+    val titleColor = if (contentColor.isSpecified()) contentColor else EeColor.OnSurfaceVariant
+    val iconMuted = if (mutedColor.isSpecified()) mutedColor else EeColor.TextMuted
+    Column(modifier = modifier.fillMaxWidth().background(barColor)) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -106,6 +115,7 @@ fun AddressBar(
         ) {
             val leadingKind = when {
                 isEditing || isHomePage -> LeadingIconKind.Search
+                textMode -> LeadingIconKind.Reader
                 isLoading -> LeadingIconKind.Loading
                 sslState == SslDisplayState.Secure -> LeadingIconKind.Secure
                 sslState == SslDisplayState.Insecure -> LeadingIconKind.Insecure
@@ -115,6 +125,7 @@ fun AddressBar(
             OmniboxLeadingIcon(
                 kind = leadingKind,
                 onSearchClick = if (isEditing) onSearchEngineClick else null,
+                tint = iconMuted,
             )
 
             Spacer(modifier = Modifier.width(OmniboxIconTextGap))
@@ -151,7 +162,9 @@ fun AddressBar(
                         if (next.text != editText) onEditTextChange(next.text)
                     },
                     singleLine = true,
-                    textStyle = EeTypography.bodyMedium.copy(color = EeColor.TextPrimary),
+                    textStyle = EeTypography.bodyMedium.copy(
+                        color = if (contentColor.isSpecified()) titleColor else EeColor.TextPrimary,
+                    ),
                     cursorBrush = SolidColor(EeColor.Accent),
                     keyboardOptions = KeyboardOptions(
                         keyboardType = KeyboardType.Uri,
@@ -167,7 +180,7 @@ fun AddressBar(
                             if (fieldValue.text.isEmpty()) {
                                 Text(
                                     text = str.searchOrUrlHint,
-                                    style = EeTypography.bodyMedium.copy(color = EeColor.TextMuted),
+                                    style = EeTypography.bodyMedium.copy(color = iconMuted),
                                 )
                             }
                             inner()
@@ -179,14 +192,16 @@ fun AddressBar(
                         imageVector = EeIcons.Close,
                         contentDescription = str.clearInput,
                         onClick = { onEditTextChange("") },
-                        tint = EeColor.TextMuted,
+                        tint = iconMuted,
                         iconSize = OmniboxLeadingIconSize,
                         hitSize = 32.dp,
                     )
                 }
                 Text(
                     text = str.go,
-                    style = EeTypography.labelLarge.copy(color = EeColor.TextPrimary),
+                    style = EeTypography.labelLarge.copy(
+                        color = if (contentColor.isSpecified()) titleColor else EeColor.TextPrimary,
+                    ),
                     modifier = Modifier
                         .clickable { onSubmit(editText) }
                         .padding(horizontal = EeSpacing.Sm, vertical = EeSpacing.Xs),
@@ -202,9 +217,9 @@ fun AddressBar(
                     style = EeTypography.bodyMedium.copy(
                         fontSize = 15.sp,
                         color = if (isHomePage || display.isBlank()) {
-                            EeColor.TextMuted
+                            iconMuted
                         } else {
-                            EeColor.OnSurfaceVariant
+                            titleColor
                         },
                     ),
                     maxLines = 1,
@@ -220,7 +235,7 @@ fun AddressBar(
                             imageVector = EeIcons.Close,
                             contentDescription = str.stopLoading,
                             onClick = onStopLoading,
-                            tint = EeColor.TextMuted,
+                            tint = iconMuted,
                             iconSize = OmniboxLeadingIconSize,
                             hitSize = 32.dp,
                         )
@@ -229,7 +244,7 @@ fun AddressBar(
                             imageVector = EeIcons.Refresh,
                             contentDescription = str.reload,
                             onClick = onReload,
-                            tint = EeColor.TextMuted,
+                            tint = iconMuted,
                             iconSize = OmniboxLeadingIconSize,
                             hitSize = 32.dp,
                         )
@@ -254,16 +269,23 @@ fun AddressBar(
                 progress = { loadingProgress.coerceIn(0f, 1f) },
                 modifier = Modifier.fillMaxWidth().height(EeSpacing.Hairline),
                 color = EeColor.Accent,
-                trackColor = EeColor.SurfaceContainer,
+                trackColor = if (containerColor.isSpecified()) {
+                    iconMuted.copy(alpha = 0.22f)
+                } else {
+                    EeColor.SurfaceContainer
+                },
             )
         }
     }
 }
 
+private fun Color.isSpecified(): Boolean = this != Color.Unspecified
+
 @Composable
 private fun OmniboxLeadingIcon(
     kind: LeadingIconKind,
     onSearchClick: (() -> Unit)?,
+    tint: Color,
 ) {
     Box(
         modifier = Modifier.size(OmniboxLeadingIconSize),
@@ -291,7 +313,7 @@ private fun OmniboxLeadingIcon(
                     BrowserIcon(
                         imageVector = EeIcons.Search,
                         contentDescription = if (onSearchClick != null) "切换搜索引擎" else null,
-                        tint = EeColor.TextMuted,
+                        tint = tint,
                         size = OmniboxLeadingIconSize,
                         modifier = iconMod,
                     )
@@ -299,19 +321,25 @@ private fun OmniboxLeadingIcon(
                 LeadingIconKind.Secure -> BrowserIcon(
                     imageVector = EeIcons.Lock,
                     contentDescription = "安全连接",
-                    tint = EeColor.TextMuted,
+                    tint = tint,
                     size = OmniboxLeadingIconSize,
                 )
                 LeadingIconKind.Insecure -> BrowserIcon(
                     imageVector = EeIcons.Public,
                     contentDescription = "不安全连接",
-                    tint = EeColor.TextMuted,
+                    tint = tint,
                     size = OmniboxLeadingIconSize,
                 )
                 LeadingIconKind.Loading -> BrowserIcon(
                     imageVector = EeIcons.Public,
                     contentDescription = "加载中",
-                    tint = EeColor.TextMuted.copy(alpha = 0.55f),
+                    tint = tint.copy(alpha = 0.55f),
+                    size = OmniboxLeadingIconSize,
+                )
+                LeadingIconKind.Reader -> BrowserIcon(
+                    imageVector = EeIcons.Reader,
+                    contentDescription = "阅读模式",
+                    tint = tint,
                     size = OmniboxLeadingIconSize,
                 )
                 LeadingIconKind.None -> Spacer(modifier = Modifier.size(OmniboxLeadingIconSize))

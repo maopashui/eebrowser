@@ -46,6 +46,8 @@ enum class BrowserMenuAction {
     History,
     PageSearch,
     MarkAd,
+    TextMode,
+    ImageMode,
     DesktopUa,
     Downloads,
     NightMode,
@@ -71,6 +73,7 @@ private fun menuItems(
     str: EeStrings,
     isDesktopUa: Boolean,
     pageSearchEnabled: Boolean,
+    textMode: Boolean,
 ): List<BrowserMenuItem> = listOf(
     BrowserMenuItem(BrowserMenuAction.BookmarksHistory, str.bookmarksHistory, EeIcons.MenuBook),
     BrowserMenuItem(BrowserMenuAction.History, str.history, EeIcons.History),
@@ -84,6 +87,18 @@ private fun menuItems(
         action = BrowserMenuAction.MarkAd,
         label = str.markAd,
         icon = EeIcons.MarkAd,
+        enabled = pageSearchEnabled,
+    ),
+    BrowserMenuItem(
+        action = BrowserMenuAction.TextMode,
+        label = if (textMode) str.imageTextMode else str.textMode,
+        icon = EeIcons.Subject,
+        enabled = pageSearchEnabled,
+    ),
+    BrowserMenuItem(
+        action = BrowserMenuAction.ImageMode,
+        label = str.imageMode,
+        icon = EeIcons.PhotoLibrary,
         enabled = pageSearchEnabled,
     ),
     BrowserMenuItem(
@@ -109,6 +124,7 @@ fun BrowserMenuDrawer(
     onAction: (BrowserMenuAction) -> Unit,
     isDesktopUa: Boolean = false,
     pageSearchEnabled: Boolean = true,
+    textMode: Boolean = false,
 ) {
     AnimatedVisibility(
         visible = visible,
@@ -165,6 +181,7 @@ fun BrowserMenuDrawer(
                         LocalEeStrings.current,
                         isDesktopUa,
                         pageSearchEnabled,
+                        textMode,
                     ).chunked(5)
                     rows.forEach { row ->
                         Row(

@@ -15,6 +15,7 @@ object EeSpacing {
 
     val OmniboxHeight: Dp = 44.dp
     val BottomToolbarHeight: Dp = 46.dp
+    val HintBarHeight: Dp = 40.dp
     val IconButton: Dp = 24.dp
     val Hairline: Dp = 1.dp
     val ThinBorder: Dp = 0.5.dp

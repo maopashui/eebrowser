@@ -22,6 +22,8 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -71,28 +73,45 @@ sealed interface BottomToolbarMode {
     ) : BottomToolbarMode
 }
 
+private val LocalToolbarMuted = compositionLocalOf { Color.Unspecified }
+
+@Composable
+private fun toolbarMuted(): Color {
+    val local = LocalToolbarMuted.current
+    return if (local != Color.Unspecified) local else EeColor.TextMuted
+}
+
 @Composable
 fun BottomToolbar(
     mode: BottomToolbarMode,
     modifier: Modifier = Modifier,
+    containerColor: Color = Color.Unspecified,
+    contentColor: Color = Color.Unspecified,
 ) {
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .background(EeColor.SurfaceContainerLowest)
-            .windowInsetsPadding(WindowInsets.navigationBars),
-    ) {
-        Row(
-            modifier = Modifier
+    val barColor = if (containerColor != Color.Unspecified) {
+        containerColor
+    } else {
+        EeColor.SurfaceContainerLowest
+    }
+    CompositionLocalProvider(LocalToolbarMuted provides contentColor) {
+        Column(
+            modifier = modifier
                 .fillMaxWidth()
-                .height(EeSpacing.BottomToolbarHeight)
-                .padding(horizontal = 20.dp)
-                .padding(top = 2.dp),
-            verticalAlignment = Alignment.CenterVertically,
+                .background(barColor)
+                .windowInsetsPadding(WindowInsets.navigationBars),
         ) {
-            when (mode) {
-                is BottomToolbarMode.Browse -> BrowseSlots(mode)
-                is BottomToolbarMode.Menu -> MenuSlots(mode)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(EeSpacing.BottomToolbarHeight)
+                    .padding(horizontal = 20.dp)
+                    .padding(top = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                when (mode) {
+                    is BottomToolbarMode.Browse -> BrowseSlots(mode)
+                    is BottomToolbarMode.Menu -> MenuSlots(mode)
+                }
             }
         }
     }
@@ -128,8 +147,9 @@ private fun androidx.compose.foundation.layout.RowScope.BrowseSlots(mode: Bottom
     // Private tab: filled gray chip (light/dark tokens) so incognito is obvious at a glance.
     ToolbarSlot {
         val private = mode.isPrivateTab
-        val badgeStroke = if (private) EeColor.OnPrivateTabBadge else EeColor.TextMuted
-        val badgeContent = if (private) EeColor.OnPrivateTabBadge else EeColor.TextMuted
+        val muted = toolbarMuted()
+        val badgeStroke = if (private) EeColor.OnPrivateTabBadge else muted
+        val badgeContent = if (private) EeColor.OnPrivateTabBadge else muted
         Box(
             modifier = Modifier
                 .size(36.dp)
@@ -249,7 +269,8 @@ private fun FavoriteToolbarButton(
 ) {
     var menuOpen by remember { mutableStateOf(false) }
     val str = LocalEeStrings.current
-    val tint = if (enabled) EeColor.TextMuted else EeColor.TextMuted.copy(alpha = 0.35f)
+    val muted = toolbarMuted()
+    val tint = if (enabled) muted else muted.copy(alpha = 0.35f)
     Box {
         Box(
             modifier = Modifier
@@ -320,7 +341,7 @@ private fun ToolbarHomeGlyph(contentDescription: String) {
         BrowserIcon(
             imageVector = EeIcons.HomeRing,
             contentDescription = contentDescription,
-            tint = EeColor.TextMuted,
+            tint = toolbarMuted(),
             size = 24.dp,
         )
         BrowserIcon(
@@ -349,7 +370,7 @@ private fun ToolbarMenuButton(
         BrowserIcon(
             imageVector = EeIcons.MenuOuter,
             contentDescription = contentDescription,
-            tint = EeColor.TextMuted,
+            tint = toolbarMuted(),
             size = 24.dp,
         )
         BrowserIcon(
@@ -367,14 +388,22 @@ private fun ToolbarIcon(
     contentDescription: String,
     onClick: () -> Unit,
     enabled: Boolean = true,
-    tint: Color = if (enabled) EeColor.TextMuted else EeColor.TextMuted.copy(alpha = 0.35f),
+    tint: Color = Color.Unspecified,
 ) {
+    val muted = toolbarMuted()
+    val resolvedTint = if (tint != Color.Unspecified) {
+        tint
+    } else if (enabled) {
+        muted
+    } else {
+        muted.copy(alpha = 0.35f)
+    }
     BrowserIconButton(
         imageVector = imageVector,
         contentDescription = contentDescription,
         onClick = onClick,
         enabled = enabled,
-        tint = tint,
+        tint = resolvedTint,
         iconSize = 24.dp,
     )
 }

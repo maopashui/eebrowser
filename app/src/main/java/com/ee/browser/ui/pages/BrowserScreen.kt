@@ -26,9 +26,11 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -37,11 +39,12 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -54,10 +57,13 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -98,6 +104,7 @@ import com.ee.browser.ui.components.ElementMarkBar
 import com.ee.browser.ui.components.FindInPageBar
 import com.ee.browser.ui.components.HomeSearchFlyOverlay
 import com.ee.browser.ui.components.OmniboxSuggestPage
+import com.ee.browser.ui.components.PageImageGallery
 import com.ee.browser.ui.components.SlowLoadHint
 import com.ee.browser.ui.components.SslDisplayState
 import com.ee.browser.ui.components.TabListItem
@@ -109,7 +116,10 @@ import com.ee.browser.ui.theme.EeStr
 import com.ee.browser.ui.theme.EeSpacing
 import com.ee.browser.ui.theme.EeTheme
 import com.ee.browser.ui.util.ExternalAppNavigator
+import com.ee.browser.ui.util.PageThemeColor
 import com.ee.browser.ui.util.UiFeedback
+import com.ee.browser.ui.util.chromeToneFor
+import com.ee.browser.ui.util.colorsNear
 import com.ee.browser.ui.util.findActivity
 import com.ee.browser.ui.util.rememberStickyStatusBarPadding
 import java.util.concurrent.atomic.AtomicBoolean
@@ -188,6 +198,14 @@ private fun BrowserScreenContent(
     var markPickerOpen by remember { mutableStateOf(false) }
     var markCount by remember { mutableIntStateOf(0) }
     var confirmReleaseMarks by remember { mutableStateOf(false) }
+    var imageGalleryUrls by remember { mutableStateOf<List<String>?>(null) }
+    var imageGalleryUserAgent by remember { mutableStateOf("") }
+    var imageGalleryReferer by remember { mutableStateOf("") }
+    var imageModeAnchorUrl by remember { mutableStateOf<String?>(null) }
+    var imageModeAnchorTab by remember { mutableStateOf<String?>(null) }
+    var textModeAnchorUrl by remember { mutableStateOf<String?>(null) }
+    var textModeAnchorTab by remember { mutableStateOf<String?>(null) }
+    var textModeHoldBitmap by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
     var pendingFilePathCallback by remember {
         mutableStateOf<ValueCallback<Array<Uri>>?>(null)
     }
@@ -406,6 +424,9 @@ private fun BrowserScreenContent(
         nightModeController.pageNightEnabled = settings.pageNightMode
         webViewManager.reapplyPageNightToAll()
     }
+    LaunchedEffect(settings.textMode) {
+        webViewManager.setTextMode(settings.textMode, reloadPages = false)
+    }
     LaunchedEffect(settings.adBlockEnabled) {
         adBlockEngine.enabled = settings.adBlockEnabled
         if (settings.adBlockEnabled) adBlockEngine.ensureLoaded()
@@ -584,6 +605,58 @@ private fun BrowserScreenContent(
     val currentTab = tabs.find { it.id == selectedTabId }
     val currentState = webStates[selectedTabId]
         ?: TabWebState(tabId = selectedTabId, isPrivate = currentTab?.isPrivate == true)
+    val view = LocalView.current
+    val immersiveBrowse = overlay == OverlayPanel.None &&
+        !currentState.isHome &&
+        fullscreenView == null
+    val tabThemeColors = remember { mutableStateMapOf<String, Color>() }
+    val pageThemeColor = tabThemeColors[selectedTabId]
+    LaunchedEffect(
+        immersiveBrowse,
+        selectedTabId,
+        currentState.url,
+        currentState.awaitingFirstPaint,
+        currentState.isLoading,
+        settings.textMode,
+        settings.pageNightMode,
+    ) {
+        if (!immersiveBrowse || currentState.awaitingFirstPaint) return@LaunchedEffect
+        suspend fun readTheme() {
+            val webView = webViewManager.getWebView(selectedTabId) ?: return
+            val color = PageThemeColor.read(activity?.window, webView) ?: return
+            val prev = tabThemeColors[selectedTabId]
+            if (prev == null || !colorsNear(prev, color)) {
+                tabThemeColors[selectedTabId] = color
+            }
+        }
+        readTheme()
+        if (!currentState.isLoading) {
+            delay(450)
+            readTheme()
+        }
+    }
+    val chromeTarget = if (immersiveBrowse) {
+        pageThemeColor ?: EeColor.SurfaceContainerLowest
+    } else {
+        EeColor.SurfaceContainerLowest
+    }
+    val chromeColor by animateColorAsState(
+        targetValue = chromeTarget,
+        animationSpec = tween(durationMillis = 320),
+        label = "chromeTheme",
+    )
+    val chromeTone = if (immersiveBrowse && pageThemeColor != null) chromeToneFor(chromeColor) else null
+    SideEffect {
+        val window = activity?.window ?: return@SideEffect
+        val controller = WindowCompat.getInsetsController(window, view)
+        if (chromeTone != null) {
+            controller.isAppearanceLightStatusBars = chromeTone.isLight
+            controller.isAppearanceLightNavigationBars = chromeTone.isLight
+        } else {
+            controller.isAppearanceLightStatusBars = !settings.uiNightMode
+            controller.isAppearanceLightNavigationBars = !settings.uiNightMode
+        }
+    }
     val visibleTabs = remember(tabs, selectedTabId) {
         tabs.map {
             TabListItem(
@@ -610,6 +683,7 @@ private fun BrowserScreenContent(
         // Deferred clear for kill-from-recents: run before restoring tabs so history
         // cleanup cannot fight session restore / re-recording.
         val bootSettings = settingsStore.settings.first()
+        webViewManager.setTextMode(bootSettings.textMode, reloadPages = false)
         if (settingsStore.consumePendingClearOnExit() && bootSettings.hasClearOnExit) {
             runCatching {
                 browsingDataCleaner.clearSelected(
@@ -697,6 +771,95 @@ private fun BrowserScreenContent(
         if (markPickerOpen && (currentState.isHome || overlay != OverlayPanel.None)) {
             closeMarkPicker()
         }
+    }
+
+    fun exitTextMode(reloadPages: Boolean) {
+        textModeAnchorUrl = null
+        textModeAnchorTab = null
+        textModeHoldBitmap = null
+        if (!settings.textMode && !webViewManager.isTextModeEnabled()) return
+        webViewManager.setTextMode(false, reloadPages = reloadPages)
+        scope.launch { settingsStore.setTextMode(false) }
+    }
+
+    fun exitImageMode() {
+        imageGalleryUrls = null
+        imageModeAnchorUrl = null
+        imageModeAnchorTab = null
+    }
+
+    LaunchedEffect(currentState.isHome, overlay, selectedTabId) {
+        if (imageGalleryUrls != null && (currentState.isHome || overlay != OverlayPanel.None)) {
+            exitImageMode()
+        }
+    }
+
+    LaunchedEffect(
+        tabsReady,
+        settings.textMode,
+        currentTab?.isHome,
+        currentState.isHome,
+        currentState.url,
+        selectedTabId,
+        textModeHoldBitmap,
+    ) {
+        if (!tabsReady) return@LaunchedEffect
+        if (!settings.textMode) {
+            textModeAnchorUrl = null
+            textModeAnchorTab = null
+            return@LaunchedEffect
+        }
+        if (currentTab?.isHome == true) {
+            exitTextMode(reloadPages = false)
+            exitImageMode()
+            return@LaunchedEffect
+        }
+        if (currentState.isHome || currentState.url.isBlank()) return@LaunchedEffect
+        val url = currentState.url
+        val boundTab = textModeAnchorTab
+        val boundUrl = textModeAnchorUrl
+        if (boundTab == null || boundUrl == null) {
+            textModeAnchorTab = selectedTabId
+            textModeAnchorUrl = url
+            return@LaunchedEffect
+        }
+        if (boundUrl.isBlank() && url.isNotBlank()) {
+            textModeAnchorUrl = url
+            return@LaunchedEffect
+        }
+        if (boundTab != selectedTabId) {
+            exitTextMode(reloadPages = true)
+            exitImageMode()
+            return@LaunchedEffect
+        }
+        if (url != boundUrl) {
+            if (webViewManager.isTextModeKeepingUrl() || textModeHoldBitmap != null) {
+                textModeAnchorUrl = url
+            } else {
+                exitTextMode(reloadPages = true)
+            }
+        }
+    }
+
+    LaunchedEffect(imageGalleryUrls, currentState.url, currentState.isHome, selectedTabId) {
+        if (imageGalleryUrls == null) return@LaunchedEffect
+        val boundUrl = imageModeAnchorUrl
+        val boundTab = imageModeAnchorTab
+        if (currentState.isHome ||
+            (boundTab != null && boundTab != selectedTabId) ||
+            (boundUrl != null && currentState.url.isNotBlank() && currentState.url != boundUrl)
+        ) {
+            exitImageMode()
+        }
+    }
+
+    val imeVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+    LaunchedEffect(imeVisible, selectedTabId, currentState.isHome) {
+        if (!imeVisible || currentState.isHome) return@LaunchedEffect
+        delay(80)
+        webViewManager.scrollFocusedInputIntoView()
+        delay(180)
+        webViewManager.scrollFocusedInputIntoView()
     }
 
     LaunchedEffect(
@@ -952,7 +1115,11 @@ private fun BrowserScreenContent(
         webViewManager.setOnElementMarked {
             markCount = webViewManager.elementMarkCount()
         }
+        webViewManager.setOnTextModeHold { bitmap ->
+            textModeHoldBitmap = bitmap
+        }
         webViewManager.onCreatePopupWindow = popup@{ openerId, _, resultMsg ->
+            if (webViewManager.isTextModeEnabled()) return@popup false
             val childId = openChildTab(openerId, url = null, closeOnBack = true)
                 ?: return@popup false
             val childWv = webViewManager.getWebView(childId) ?: return@popup false
@@ -963,7 +1130,11 @@ private fun BrowserScreenContent(
         }
         webViewManager.onClosePopupWindow = { tabId -> closeTab(tabId) }
         webViewManager.onOpenUrlInNewTab = { openerId, url ->
-            openChildTab(openerId, url = url, closeOnBack = true) != null
+            if (webViewManager.isTextModeEnabled()) {
+                false
+            } else {
+                openChildTab(openerId, url = url, closeOnBack = true) != null
+            }
         }
     }
 
@@ -1048,6 +1219,7 @@ private fun BrowserScreenContent(
             showSearchPicker -> showSearchPicker = false
             showExitConfirm -> showExitConfirm = false
             confirmReleaseMarks -> confirmReleaseMarks = false
+            imageGalleryUrls != null -> exitImageMode()
             showMenu -> showMenu = false
             showTabs -> showTabs = false
             findInPageOpen -> closeFindInPage()
@@ -1075,7 +1247,8 @@ private fun BrowserScreenContent(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(EeColor.Background),
+            .background(EeColor.Background)
+            .then(if (fullscreenView == null) Modifier.imePadding() else Modifier),
     ) {
         // Sticky inset: system chooser under edge-to-edge can zero statusBars and
         // shove chrome upward; keep last non-zero pad except in video fullscreen.
@@ -1085,10 +1258,10 @@ private fun BrowserScreenContent(
                 .fillMaxWidth()
                 .height(statusBarPad)
                 .background(
-                    if (overlay == OverlayPanel.None) {
-                        EeColor.SurfaceContainerLowest
-                    } else {
-                        EeColor.Background
+                    when {
+                        overlay != OverlayPanel.None -> EeColor.Background
+                        immersiveBrowse -> chromeColor
+                        else -> EeColor.SurfaceContainerLowest
                     },
                 ),
         )
@@ -1139,6 +1312,10 @@ private fun BrowserScreenContent(
                 isLoading = currentState.isLoading,
                 loadingProgress = currentState.progress,
                 isHomePage = false,
+                textMode = settings.textMode,
+                containerColor = if (chromeTone != null) chromeColor else Color.Unspecified,
+                contentColor = chromeTone?.content ?: Color.Unspecified,
+                mutedColor = chromeTone?.muted ?: Color.Unspecified,
                 onStartEdit = {
                     closeFindInPage()
                     closeMarkPicker()
@@ -1159,7 +1336,9 @@ private fun BrowserScreenContent(
                 .weight(1f)
                 .fillMaxWidth()
                 .clipToBounds()
-                .background(EeColor.SurfaceContainerLowest),
+                .background(
+                    if (immersiveBrowse) chromeColor else EeColor.SurfaceContainerLowest,
+                ),
         ) {
             when (overlay) {
                 OverlayPanel.Library -> {
@@ -1437,12 +1616,26 @@ private fun BrowserScreenContent(
                                     onPullRefresh = { webViewManager.reload() },
                                     modifier = Modifier.fillMaxSize(),
                                 )
-                                if (currentState.awaitingFirstPaint) {
+                                if (currentState.awaitingFirstPaint && textModeHoldBitmap == null) {
                                     Box(
                                         modifier = Modifier
                                             .fillMaxSize()
                                             .background(EeColor.Background),
                                     )
+                                }
+                                textModeHoldBitmap?.let { hold ->
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .background(EeColor.Background),
+                                    ) {
+                                        Image(
+                                            bitmap = hold.asImageBitmap(),
+                                            contentDescription = null,
+                                            modifier = Modifier.fillMaxSize(),
+                                            contentScale = ContentScale.FillBounds,
+                                        )
+                                    }
                                 }
                                 if (currentState.slowLoadHint &&
                                     (currentState.isLoading || currentState.awaitingFirstPaint)
@@ -1475,6 +1668,7 @@ private fun BrowserScreenContent(
                         visible = showMenu,
                         isDesktopUa = currentTab?.useDesktopUa == true,
                         pageSearchEnabled = !currentState.isHome,
+                        textMode = settings.textMode,
                         onDismissRequest = { showMenu = false },
                         onAction = { action ->
                             showMenu = false
@@ -1501,6 +1695,42 @@ private fun BrowserScreenContent(
                                         markPickerOpen = true
                                         markCount = webViewManager.elementMarkCount()
                                         webViewManager.startElementMarkPicker()
+                                    }
+                                }
+                                BrowserMenuAction.TextMode -> {
+                                    if (!currentState.isHome) {
+                                        val enable = !settings.textMode
+                                        if (enable) {
+                                            textModeAnchorTab = selectedTabId
+                                            textModeAnchorUrl = currentState.url
+                                        } else {
+                                            textModeAnchorTab = null
+                                            textModeAnchorUrl = null
+                                        }
+                                        scope.launch { settingsStore.setTextMode(enable) }
+                                        webViewManager.setTextMode(enable, reloadPages = true)
+                                    }
+                                }
+                                BrowserMenuAction.ImageMode -> {
+                                    if (!currentState.isHome) {
+                                        closeFindInPage()
+                                        closeMarkPicker()
+                                        isEditing = false
+                                        webViewManager.collectPageImages { urls, userAgent, referer ->
+                                            if (urls.isEmpty()) {
+                                                Toast.makeText(
+                                                    context,
+                                                    EeStr.value.imageModeEmpty,
+                                                    Toast.LENGTH_SHORT,
+                                                ).show()
+                                            } else {
+                                                imageGalleryUserAgent = userAgent
+                                                imageGalleryReferer = referer
+                                                imageModeAnchorTab = selectedTabId
+                                                imageModeAnchorUrl = currentState.url
+                                                imageGalleryUrls = urls
+                                            }
+                                        }
                                     }
                                 }
                                 BrowserMenuAction.Downloads -> {
@@ -1595,7 +1825,6 @@ private fun BrowserScreenContent(
         }
 
         if (overlay == OverlayPanel.None) {
-            val imeVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
             val showFindBar = findInPageOpen && !showMenu && !currentState.isHome
             val showMarkBar = markPickerOpen && !showMenu && !currentState.isHome
             if (showFindBar) {
@@ -1607,11 +1836,9 @@ private fun BrowserScreenContent(
                     onFindNext = { webViewManager.findNextInPage(forward = true) },
                     onFindPrev = { webViewManager.findNextInPage(forward = false) },
                     onClose = { closeFindInPage() },
-                    modifier = if (imeVisible) {
-                        Modifier.windowInsetsPadding(WindowInsets.ime)
-                    } else {
-                        Modifier
-                    },
+                    containerColor = if (chromeTone != null) chromeColor else Color.Unspecified,
+                    contentColor = chromeTone?.content ?: Color.Unspecified,
+                    mutedColor = chromeTone?.muted ?: Color.Unspecified,
                 )
             }
             if (showMarkBar) {
@@ -1619,10 +1846,15 @@ private fun BrowserScreenContent(
                     markCount = markCount,
                     onRelease = { confirmReleaseMarks = true },
                     onDone = { closeMarkPicker() },
+                    containerColor = if (chromeTone != null) chromeColor else Color.Unspecified,
+                    contentColor = chromeTone?.content ?: Color.Unspecified,
+                    mutedColor = chromeTone?.muted ?: Color.Unspecified,
                 )
             }
-            if (!(showFindBar && imeVisible)) {
+            if (!imeVisible) {
                 BottomToolbar(
+                        containerColor = if (chromeTone != null) chromeColor else Color.Unspecified,
+                        contentColor = chromeTone?.muted ?: Color.Unspecified,
                         mode = if (showMenu) {
                             BottomToolbarMode.Menu(
                         isNightMode = settings.uiNightMode,
@@ -1768,6 +2000,15 @@ private fun BrowserScreenContent(
                 confirmReleaseMarks = false
             },
             onDismiss = { confirmReleaseMarks = false },
+        )
+    }
+
+    imageGalleryUrls?.let { urls ->
+        PageImageGallery(
+            urls = urls,
+            userAgent = imageGalleryUserAgent,
+            referer = imageGalleryReferer,
+            onClose = { exitImageMode() },
         )
     }
 
