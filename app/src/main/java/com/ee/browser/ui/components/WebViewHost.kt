@@ -158,6 +158,7 @@ private class SwipeNavigationLayout(context: Context) : FrameLayout(context) {
     private var pulling = false
     private var pullOffset = 0f
     private var pullDownRawY = 0f
+    private var multiTouch = false
 
     private fun currentWebView(): WebView? = getChildAt(0) as? WebView
 
@@ -268,6 +269,7 @@ private class SwipeNavigationLayout(context: Context) : FrameLayout(context) {
                 fingerDown = true
                 sentCancelToChild = false
                 triggered = false
+                multiTouch = false
                 edgeBackEligible = downX <= edgeZonePx
                 edgeForwardEligible = width > 0 && downX >= width - edgeZonePx
 
@@ -281,7 +283,22 @@ private class SwipeNavigationLayout(context: Context) : FrameLayout(context) {
                 }
                 resetPull()
             }
+            MotionEvent.ACTION_POINTER_DOWN -> {
+                // Pinch-zoom belongs to the page; stop pull / edge-swipe from stealing it.
+                multiTouch = true
+                edgeBackEligible = false
+                edgeForwardEligible = false
+                pullArmed = false
+                pullBlocked = true
+                if (pulling) {
+                    resetPull()
+                    resumeChildTouch(ev)
+                }
+            }
             MotionEvent.ACTION_MOVE -> {
+                if (multiTouch || ev.pointerCount > 1) {
+                    return super.dispatchTouchEvent(ev)
+                }
                 if (inMidPageTouchFastPath()) {
                     return super.dispatchTouchEvent(ev)
                 }
@@ -332,8 +349,14 @@ private class SwipeNavigationLayout(context: Context) : FrameLayout(context) {
                     }
                 }
             }
+            MotionEvent.ACTION_POINTER_UP -> {
+                if (ev.pointerCount <= 2) {
+                    multiTouch = false
+                }
+            }
             MotionEvent.ACTION_UP -> {
                 fingerDown = false
+                multiTouch = false
                 edgeBackEligible = false
                 edgeForwardEligible = false
                 pullArmed = false
@@ -352,6 +375,7 @@ private class SwipeNavigationLayout(context: Context) : FrameLayout(context) {
             }
             MotionEvent.ACTION_CANCEL -> {
                 fingerDown = false
+                multiTouch = false
                 edgeBackEligible = false
                 edgeForwardEligible = false
                 pullArmed = false

@@ -69,6 +69,7 @@ class DownloadCoordinator(
         mimeType: String?,
         contentLength: Long,
         customFileName: String? = null,
+        referer: String? = null,
     ): Long {
         val fileName = sanitizeFileName(
             customFileName?.takeIf { it.isNotBlank() }
@@ -95,7 +96,7 @@ class DownloadCoordinator(
             if (url.startsWith("data:", ignoreCase = true)) {
                 runDataUriDownload(savedEntity, url, mimeType)
             } else {
-                runHttpDownload(savedEntity, url, userAgent, mimeType)
+                runHttpDownload(savedEntity, url, userAgent, mimeType, referer)
             }
         }
         activeJobs[taskId] = job
@@ -368,6 +369,7 @@ class DownloadCoordinator(
         rawUrl: String,
         userAgent: String?,
         mimeType: String?,
+        referer: String?,
     ) {
         var current = initial.copy(
             status = DownloadStatus.Running,
@@ -378,7 +380,7 @@ class DownloadCoordinator(
         var connection: HttpURLConnection? = null
         var target: OutputTarget? = null
         try {
-            connection = openConnectionFollowingRedirects(rawUrl, userAgent)
+            connection = openConnectionFollowingRedirects(rawUrl, userAgent, referer)
             val code = connection.responseCode
             if (code !in 200..299) {
                 throw IllegalStateException("HTTP $code")
@@ -455,6 +457,7 @@ class DownloadCoordinator(
     private fun openConnectionFollowingRedirects(
         startUrl: String,
         userAgent: String?,
+        referer: String?,
         maxRedirects: Int = 5,
     ): HttpURLConnection {
         var urlStr = startUrl
@@ -470,6 +473,9 @@ class DownloadCoordinator(
                 val cookies = CookieManager.getInstance().getCookie(urlStr)
                 if (!cookies.isNullOrBlank()) {
                     setRequestProperty("Cookie", cookies)
+                }
+                if (!referer.isNullOrBlank()) {
+                    setRequestProperty("Referer", referer)
                 }
             }
             val code = conn.responseCode

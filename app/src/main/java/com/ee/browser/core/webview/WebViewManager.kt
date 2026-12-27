@@ -23,7 +23,11 @@ import com.ee.browser.core.security.SslState
 import com.ee.browser.feature.adblock.AdBlockEngine
 import com.ee.browser.feature.adblock.ElementMarkHelper
 import com.ee.browser.feature.night.NightModeController
+import com.ee.browser.feature.capture.CapturedRequest
+import com.ee.browser.feature.capture.NetworkCapture
 import com.ee.browser.feature.pagemode.PageTextModeController
+import com.ee.browser.feature.sniff.ResourceSniffer
+import com.ee.browser.feature.sniff.SniffedResource
 import com.ee.browser.feature.ua.UaManager
 import com.ee.browser.ui.theme.EeStr
 import org.json.JSONArray
@@ -42,6 +46,8 @@ class WebViewManager(
 ) : BrowserController {
 
     private val elementMarkHelper = ElementMarkHelper(context)
+    private val resourceSniffer = ResourceSniffer()
+    private val networkCapture = NetworkCapture()
     private val pageTextModeController = PageTextModeController().also { controller ->
         controller.onReaderNavigated = { tabId, url, title ->
             if (states[tabId]?.isHome != true) {
@@ -156,6 +162,9 @@ class WebViewManager(
         states[tabId] ?: TabWebState(tabId = tabId)
 
     fun getWebView(tabId: String): WebView? = webViews[tabId]
+
+    fun activePageUrl(): String =
+        activeTabId?.let { id -> states[id]?.url?.ifBlank { null } ?: webViews[id]?.url }.orEmpty()
 
     fun allWebViews(): Collection<WebView> = webViews.values
 
@@ -327,6 +336,67 @@ class WebViewManager(
         }
     }
 
+    fun collectPageSource(onResult: (String) -> Unit) {
+        val tabId = activeTabId
+        val webView = tabId?.let { webViews[it] }
+        if (webView == null) {
+            onResult("")
+            return
+        }
+        webView.evaluateJavascript(PAGE_SOURCE_PREPARE_JS) { rawLength ->
+            val length = decodeJsNumber(rawLength)
+            if (length <= 0) {
+                webView.evaluateJavascript(PAGE_SOURCE_CLEAR_JS, null)
+                onResult("")
+                return@evaluateJavascript
+            }
+            readPageSourceChunks(webView, length, StringBuilder(length.coerceAtMost(256 * 1024)), 0, onResult)
+        }
+    }
+
+    fun collectPageResources(onResult: (List<SniffedResource>) -> Unit) {
+        val tabId = activeTabId
+        if (tabId == null) {
+            onResult(emptyList())
+            return
+        }
+        val webView = webViews[tabId]
+        if (webView == null) {
+            onResult(resourceSniffer.snapshot(tabId))
+            return
+        }
+        val pageUrl = webView.url.orEmpty()
+        webView.evaluateJavascript(ResourceSniffer.COLLECT_JS) { raw ->
+            resourceSniffer.addDomUrls(tabId, pageUrl, parseImageUrls(raw))
+            onResult(resourceSniffer.snapshot(tabId))
+        }
+    }
+
+    fun startNetworkCapture(tabId: String) {
+        networkCapture.start(tabId)
+    }
+
+    fun pauseNetworkCapture() {
+        networkCapture.pause()
+    }
+
+    fun resumeNetworkCapture() {
+        networkCapture.resume()
+    }
+
+    fun stopNetworkCapture() {
+        networkCapture.stop()
+    }
+
+    fun isNetworkCaptureRecording(): Boolean = networkCapture.recording
+
+    fun networkCaptureSnapshot(tabId: String): List<CapturedRequest> =
+        networkCapture.snapshot(tabId)
+
+    fun clearNetworkCapture(tabId: String) {
+        networkCapture.clear(tabId)
+    }
+
     @SuppressLint("SetJavaScriptEnabled")
     fun onHostPaused() {
         webViews.values.forEach { view ->
@@ -403,12 +473,22 @@ class WebViewManager(
             webViewClient = EeWebViewClient(
                 tabId = tabId,
                 onEvent = ::handleEvent,
-                interceptRequest = { view, request -> adBlockEngine.intercept(view, request) },
+                interceptRequest = { view, request ->
+                    val blocked = adBlockEngine.intercept(view, request)
+                    // shouldInterceptRequest runs off the main thread; never touch WebView here.
+                    val pageUrl = states[tabId]?.url
+                    networkCapture.observe(tabId, pageUrl, request, blocked != null)
+                    if (blocked == null) {
+                        resourceSniffer.observe(tabId, pageUrl, request)
+                    }
+                    blocked
+                },
                 onPageStartedFilter = { view, url -> adBlockEngine.performScript(view, url) },
                 onPageReady = { view, url ->
                     nightModeController.applyPageNightIfNeeded(view)
                     pageTextModeController.applyPageIfNeeded(view)
                     VideoNavHelper.installHooks(view)
+                    PageZoomHelper.enable(view)
                     val privateSession = states[tabId]?.isPrivate == true
                     elementMarkHelper.applySavedMarks(view, url, privateSession)
                     if (elementMarkHelper.pickerActive && tabId == activeTabId) {
@@ -533,6 +613,11 @@ class WebViewManager(
         activeHomeMarker.remove(tabId)
         homeOverlayReturn.remove(tabId)
         VideoNavHelper.clear(tabId)
+        resourceSniffer.clear(tabId)
+        networkCapture.clear(tabId)
+        if (networkCapture.recordingTabId == tabId) {
+            networkCapture.stop()
+        }
         val wasPrivate = states[tabId]?.isPrivate == true
         states.remove(tabId)
         useDesktopUaByTab.remove(tabId)
@@ -887,6 +972,28 @@ class WebViewManager(
 
     companion object {
         private const val SLOW_LOAD_HINT_MS = 3_500L
+        private const val PAGE_SOURCE_CHUNK = 48 * 1024
+        private const val PAGE_SOURCE_CLEAR_JS =
+            "(function(){try{delete window.__eePageSource;}catch(e){window.__eePageSource='';}})()"
+        private val PAGE_SOURCE_PREPARE_JS = """
+            (function(){
+              try {
+                var prefix = '';
+                var dt = document.doctype;
+                if (dt) {
+                  prefix = '<!DOCTYPE ' + dt.name;
+                  if (dt.publicId) prefix += ' PUBLIC "' + dt.publicId + '"';
+                  if (dt.systemId) prefix += (dt.publicId ? '' : ' SYSTEM') + ' "' + dt.systemId + '"';
+                  prefix += '>\n';
+                }
+                var html = prefix + (document.documentElement ? document.documentElement.outerHTML : '');
+                window.__eePageSource = html;
+                return html.length;
+              } catch (e) {
+                return -1;
+              }
+            })()
+        """.trimIndent()
         /** SPA / BFCache history restore may never fire PageFinished — force unveil. */
         private const val HISTORY_RESTORE_REVEAL_FALLBACK_MS = 350L
         private val SCROLL_FOCUSED_INPUT_JS = """
@@ -931,6 +1038,7 @@ class WebViewManager(
             is WebViewEvent.PageStarted -> {
                 // about:blank is skipped in navigateHistory / PageFinished; ignore callbacks here.
                 if (isBlankNavigation(event.url)) return
+                resourceSniffer.clear(event.tabId)
                 val previous = states[event.tabId]
                 val recoveringFromError = !previous?.errorMessage.isNullOrBlank()
                 val maskForNight = nightModeController.pageNightEnabled &&
@@ -1182,6 +1290,47 @@ class WebViewManager(
         if (next == current) return
         states[tabId] = next
         onStateChanged(next)
+    }
+
+    private fun readPageSourceChunks(
+        webView: WebView,
+        total: Int,
+        out: StringBuilder,
+        offset: Int,
+        onResult: (String) -> Unit,
+    ) {
+        if (offset >= total) {
+            webView.evaluateJavascript(PAGE_SOURCE_CLEAR_JS, null)
+            onResult(out.toString())
+            return
+        }
+        val end = (offset + PAGE_SOURCE_CHUNK).coerceAtMost(total)
+        val js = "(function(){var s=window.__eePageSource||'';return s.substring($offset,$end);})()"
+        webView.evaluateJavascript(js) { raw ->
+            out.append(decodeJsString(raw))
+            readPageSourceChunks(webView, total, out, end, onResult)
+        }
+    }
+
+    private fun decodeJsString(raw: String?): String {
+        if (raw.isNullOrBlank() || raw == "null") return ""
+        return runCatching {
+            when (val value = JSONTokener(raw).nextValue()) {
+                is String -> value
+                else -> raw
+            }
+        }.getOrDefault(raw)
+    }
+
+    private fun decodeJsNumber(raw: String?): Int {
+        if (raw.isNullOrBlank() || raw == "null") return -1
+        return runCatching {
+            when (val value = JSONTokener(raw).nextValue()) {
+                is Number -> value.toInt()
+                is String -> value.toIntOrNull() ?: -1
+                else -> raw.toIntOrNull() ?: -1
+            }
+        }.getOrDefault(-1)
     }
 
     private fun parseImageUrls(raw: String?): List<String> {

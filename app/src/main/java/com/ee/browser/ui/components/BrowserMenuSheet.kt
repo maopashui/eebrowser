@@ -18,10 +18,15 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -54,6 +59,10 @@ enum class BrowserMenuAction {
     Favorite,
     AdBlock,
     Settings,
+    Fullscreen,
+    ResourceSniff,
+    NetworkCapture,
+    PageSource,
     Share,
     Exit,
 }
@@ -109,9 +118,31 @@ private fun menuItems(
     BrowserMenuItem(BrowserMenuAction.Downloads, str.downloads, EeIcons.Download),
     BrowserMenuItem(BrowserMenuAction.AdBlock, str.adBlock, EeIcons.Shield),
     BrowserMenuItem(BrowserMenuAction.Settings, str.settings, EeIcons.Settings),
+    BrowserMenuItem(
+        action = BrowserMenuAction.ResourceSniff,
+        label = str.resourceSniff,
+        icon = EeIcons.Radar,
+        enabled = pageSearchEnabled,
+    ),
+    BrowserMenuItem(
+        action = BrowserMenuAction.NetworkCapture,
+        label = str.networkCapture,
+        icon = EeIcons.Capture,
+        enabled = pageSearchEnabled,
+    ),
+    BrowserMenuItem(
+        action = BrowserMenuAction.PageSource,
+        label = str.pageSource,
+        icon = EeIcons.Code,
+        enabled = pageSearchEnabled,
+    ),
+    BrowserMenuItem(BrowserMenuAction.Fullscreen, str.fullscreen, EeIcons.Fullscreen),
 )
 
 private val DrawerTopShape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp)
+private const val MenuColumns = 5
+private const val MenuRowsPerPage = 2
+private const val MenuPageSize = MenuColumns * MenuRowsPerPage
 
 /**
  * Menu grid drawer over content only.
@@ -177,38 +208,119 @@ fun BrowserMenuDrawer(
                         )
                     }
 
-                    val rows = menuItems(
+                    val pages = menuItems(
                         LocalEeStrings.current,
                         isDesktopUa,
                         pageSearchEnabled,
                         textMode,
-                    ).chunked(5)
-                    rows.forEach { row ->
+                    ).chunked(MenuPageSize)
+                    val pagerState = rememberPagerState(pageCount = { pages.size.coerceAtLeast(1) })
+                    LaunchedEffect(visible) {
+                        if (visible) pagerState.scrollToPage(0)
+                    }
+
+                    HorizontalPager(
+                        state = pagerState,
+                        modifier = Modifier.fillMaxWidth(),
+                        beyondViewportPageCount = 1,
+                        verticalAlignment = Alignment.Top,
+                    ) { page ->
+                        MenuPageGrid(
+                            items = pages.getOrElse(page) { emptyList() },
+                            onItemClick = { item ->
+                                if (!item.enabled) return@MenuPageGrid
+                                onAction(item.action)
+                                onDismissRequest()
+                            },
+                        )
+                    }
+
+                    if (pages.size > 1) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(vertical = EeSpacing.Sm),
-                            horizontalArrangement = Arrangement.SpaceBetween,
+                                .padding(top = EeSpacing.Sm),
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            row.forEach { item ->
-                                MenuGridCell(
-                                    item = item,
-                                    onClick = {
-                                        if (!item.enabled) return@MenuGridCell
-                                        onAction(item.action)
-                                        onDismissRequest()
-                                    },
-                                    modifier = Modifier.weight(1f),
+                            repeat(pages.size) { index ->
+                                val selected = pagerState.currentPage == index
+                                Box(
+                                    modifier = Modifier
+                                        .padding(horizontal = 3.dp)
+                                        .size(if (selected) 6.dp else 5.dp)
+                                        .clip(CircleShape)
+                                        .background(
+                                            if (selected) {
+                                                EeColor.TextPrimary
+                                            } else {
+                                                EeColor.HairlineStrong
+                                            },
+                                        ),
                                 )
-                            }
-                            repeat(5 - row.size) {
-                                Spacer(modifier = Modifier.weight(1f))
                             }
                         }
                     }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun MenuPageGrid(
+    items: List<BrowserMenuItem>,
+    onItemClick: (BrowserMenuItem) -> Unit,
+) {
+    val rows = items.chunked(MenuColumns)
+    Column(modifier = Modifier.fillMaxWidth()) {
+        repeat(MenuRowsPerPage) { rowIndex ->
+            val row = rows.getOrElse(rowIndex) { emptyList() }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = EeSpacing.Sm),
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                repeat(MenuColumns) { column ->
+                    val item = row.getOrNull(column)
+                    if (item != null) {
+                        MenuGridCell(
+                            item = item,
+                            onClick = { onItemClick(item) },
+                            modifier = Modifier.weight(1f),
+                        )
+                    } else {
+                        MenuGridCellPlaceholder(modifier = Modifier.weight(1f))
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MenuGridCellPlaceholder(modifier: Modifier = Modifier) {
+    Column(
+        modifier = modifier.padding(vertical = EeSpacing.Xs),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Spacer(modifier = Modifier.size(24.dp))
+        Text(
+            text = " ",
+            style = EeTypography.labelMedium.copy(
+                fontSize = 11.sp,
+                lineHeight = 16.sp,
+                platformStyle = PlatformTextStyle(includeFontPadding = false),
+                lineHeightStyle = LineHeightStyle(
+                    alignment = LineHeightStyle.Alignment.Center,
+                    trim = LineHeightStyle.Trim.None,
+                ),
+            ),
+            maxLines = 1,
+            modifier = Modifier.fillMaxWidth(),
+        )
     }
 }
 

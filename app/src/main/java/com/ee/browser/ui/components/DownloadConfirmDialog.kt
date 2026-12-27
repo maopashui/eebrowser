@@ -24,6 +24,7 @@ data class PendingDownload(
     val mimeType: String?,
     val contentLength: Long,
     val suggestedFileName: String,
+    val referer: String? = null,
 )
 
 @Composable

@@ -440,6 +440,103 @@ object EeIcons {
         }
     }
 
+    val Radar: ImageVector by lazy {
+        thinIcon("Radar") {
+            moveTo(12f, 12f)
+            lineTo(18.2f, 7.4f)
+            moveTo(12f, 5.2f)
+            arcTo(6.8f, 6.8f, 0f, isMoreThanHalf = true, isPositiveArc = true, 12f, 18.8f)
+            arcTo(6.8f, 6.8f, 0f, isMoreThanHalf = true, isPositiveArc = true, 12f, 5.2f)
+            moveTo(12f, 8.2f)
+            arcTo(3.8f, 3.8f, 0f, isMoreThanHalf = true, isPositiveArc = true, 12f, 15.8f)
+            arcTo(3.8f, 3.8f, 0f, isMoreThanHalf = true, isPositiveArc = true, 12f, 8.2f)
+        }
+    }
+
+    val Code: ImageVector by lazy {
+        thinIcon("Code") {
+            moveTo(8.2f, 7.2f)
+            lineTo(4.2f, 12f)
+            lineTo(8.2f, 16.8f)
+            moveTo(15.8f, 7.2f)
+            lineTo(19.8f, 12f)
+            lineTo(15.8f, 16.8f)
+            moveTo(13.4f, 6.4f)
+            lineTo(10.6f, 17.6f)
+        }
+    }
+
+    val Capture: ImageVector by lazy {
+        thinIcon("Capture") {
+            moveTo(5f, 8f)
+            horizontalLineTo(19f)
+            moveTo(5f, 12f)
+            horizontalLineTo(19f)
+            moveTo(5f, 16f)
+            horizontalLineTo(14f)
+            moveTo(16.5f, 15.2f)
+            lineTo(19.2f, 17.9f)
+        }
+    }
+
+    val Play: ImageVector by lazy {
+        thinIcon("Play") {
+            moveTo(8.5f, 6.5f)
+            lineTo(17.5f, 12f)
+            lineTo(8.5f, 17.5f)
+            close()
+        }
+    }
+
+    val Audio: ImageVector by lazy {
+        thinIcon("Audio") {
+            moveTo(9f, 17.5f)
+            arcTo(2.2f, 2.2f, 0f, isMoreThanHalf = true, isPositiveArc = true, 9f, 13.1f)
+            arcTo(2.2f, 2.2f, 0f, isMoreThanHalf = true, isPositiveArc = true, 9f, 17.5f)
+            moveTo(11.2f, 15.3f)
+            verticalLineTo(6.5f)
+            lineTo(18f, 5f)
+            verticalLineTo(13.6f)
+            moveTo(18f, 15.8f)
+            arcTo(2.2f, 2.2f, 0f, isMoreThanHalf = true, isPositiveArc = true, 18f, 11.4f)
+            arcTo(2.2f, 2.2f, 0f, isMoreThanHalf = true, isPositiveArc = true, 18f, 15.8f)
+        }
+    }
+
+    val Fullscreen: ImageVector by lazy {
+        thinIcon("Fullscreen") {
+            moveTo(5f, 9.5f)
+            verticalLineTo(5f)
+            horizontalLineTo(9.5f)
+            moveTo(14.5f, 5f)
+            horizontalLineTo(19f)
+            verticalLineTo(9.5f)
+            moveTo(19f, 14.5f)
+            verticalLineTo(19f)
+            horizontalLineTo(14.5f)
+            moveTo(9.5f, 19f)
+            horizontalLineTo(5f)
+            verticalLineTo(14.5f)
+        }
+    }
+
+    val FullscreenExit: ImageVector by lazy {
+        thinIcon("FullscreenExit") {
+            moveTo(9.5f, 5f)
+            verticalLineTo(9.5f)
+            horizontalLineTo(5f)
+            moveTo(19f, 9.5f)
+            horizontalLineTo(14.5f)
+            verticalLineTo(5f)
+            moveTo(14.5f, 19f)
+            verticalLineTo(14.5f)
+            horizontalLineTo(19f)
+            moveTo(5f, 14.5f)
+            horizontalLineTo(9.5f)
+            verticalLineTo(19f)
+        }
+    }
+
     val Computer: ImageVector by lazy {
         thinIcon("Computer") {
             moveTo(4.5f, 6f)

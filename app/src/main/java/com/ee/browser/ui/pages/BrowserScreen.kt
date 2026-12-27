@@ -41,6 +41,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.draw.clip
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -61,6 +64,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
@@ -82,6 +86,8 @@ import com.ee.browser.feature.bookmark.BookmarkRepository
 import com.ee.browser.feature.bookmark.glyphForTitle
 import com.ee.browser.feature.download.DownloadCoordinator
 import com.ee.browser.feature.download.DownloadRepository
+import com.ee.browser.feature.capture.CapturedRequest
+import com.ee.browser.feature.sniff.SniffedResource
 import com.ee.browser.feature.history.HistoryRepository
 import com.ee.browser.feature.night.NightModeController
 import com.ee.browser.feature.privacy.BrowsingDataCleaner
@@ -91,6 +97,8 @@ import com.ee.browser.feature.tabs.TabManager
 import com.ee.browser.feature.ua.UaManager
 import com.ee.browser.feature.ua.UaMode
 import com.ee.browser.ui.components.AddressBar
+import com.ee.browser.ui.components.BrowserIconButton
+import com.ee.browser.ui.components.CaptureHintBar
 import com.ee.browser.ui.components.BottomToolbar
 import com.ee.browser.ui.components.BottomToolbarMode
 import com.ee.browser.ui.components.BrowserDialog
@@ -105,6 +113,7 @@ import com.ee.browser.ui.components.FindInPageBar
 import com.ee.browser.ui.components.HomeSearchFlyOverlay
 import com.ee.browser.ui.components.OmniboxSuggestPage
 import com.ee.browser.ui.components.PageImageGallery
+import com.ee.browser.ui.components.ScanResultHintBar
 import com.ee.browser.ui.components.SlowLoadHint
 import com.ee.browser.ui.components.SslDisplayState
 import com.ee.browser.ui.components.TabListItem
@@ -112,6 +121,7 @@ import com.ee.browser.ui.components.TabSwitcherDrawer
 import com.ee.browser.ui.components.WebContextMenuSheet
 import com.ee.browser.ui.components.WebViewHost
 import com.ee.browser.ui.theme.EeColor
+import com.ee.browser.ui.theme.EeIcons
 import com.ee.browser.ui.theme.EeStr
 import com.ee.browser.ui.theme.EeSpacing
 import com.ee.browser.ui.theme.EeTheme
@@ -133,6 +143,9 @@ private enum class OverlayPanel {
     Library,
     Downloads,
     Settings,
+    Sniffer,
+    Capture,
+    PageSource,
 }
 
 private const val TAB_SNAPSHOT_DEBOUNCE_MS = 450L
@@ -184,6 +197,15 @@ private fun BrowserScreenContent(
     var libraryTab by remember { mutableStateOf(LibraryTab.Bookmarks) }
     var showSearchPicker by remember { mutableStateOf(false) }
     var pendingDownload by remember { mutableStateOf<PendingDownload?>(null) }
+    var sniffResources by remember { mutableStateOf(emptyList<SniffedResource>()) }
+    var captureRequests by remember { mutableStateOf(emptyList<CapturedRequest>()) }
+    var captureRecording by remember { mutableStateOf(false) }
+    var captureActive by remember { mutableStateOf(false) }
+    var captureTabId by remember { mutableStateOf<String?>(null) }
+    var captureExitOnReturn by remember { mutableStateOf(false) }
+    var pageSourceHtml by remember { mutableStateOf("") }
+    var pageSourceLoading by remember { mutableStateOf(false) }
+    val scanResults = remember { mutableStateMapOf<String, String>() }
     var contextMenu by remember { mutableStateOf<WebContextMenu?>(null) }
     var isDefaultBrowser by remember { mutableStateOf(false) }
     var cacheSizeLabel by remember { mutableStateOf("…") }
@@ -246,9 +268,13 @@ private fun BrowserScreenContent(
                     id = state.tabId,
                     title = when {
                         state.isHome -> {
-                            val private =
-                                tabManager.tabs.value.find { it.id == state.tabId }?.isPrivate == true
-                            if (private) "无痕标签页" else "主页"
+                            if (!scanResults[state.tabId].isNullOrBlank()) {
+                                EeStr.value.scanResultTitle
+                            } else {
+                                val private =
+                                    tabManager.tabs.value.find { it.id == state.tabId }?.isPrivate == true
+                                if (private) "无痕标签页" else "主页"
+                            }
                         }
                         else -> title
                     },
@@ -275,6 +301,26 @@ private fun BrowserScreenContent(
         markPickerOpen = false
         confirmReleaseMarks = false
         webViewManager.stopElementMarkPicker()
+    }
+
+    fun stopCaptureSession() {
+        val tabId = captureTabId
+        webViewManager.stopNetworkCapture()
+        if (tabId != null) {
+            webViewManager.clearNetworkCapture(tabId)
+        }
+        captureRequests = emptyList()
+        captureRecording = false
+        captureActive = false
+        captureTabId = null
+        captureExitOnReturn = false
+    }
+
+    fun leaveCaptureDetails() {
+        overlay = OverlayPanel.None
+        if (captureExitOnReturn) {
+            stopCaptureSession()
+        }
     }
 
     val privacySessionManager = remember { PrivacySessionManager(webViewManager) }
@@ -437,6 +483,7 @@ private fun BrowserScreenContent(
 
     var fullscreenView by remember { mutableStateOf<View?>(null) }
     var fullscreenCallback by remember { mutableStateOf<WebChromeClient.CustomViewCallback?>(null) }
+    var pageFullscreen by remember { mutableStateOf(false) }
 
     fun exitFullscreen() {
         val cb = fullscreenCallback
@@ -445,23 +492,28 @@ private fun BrowserScreenContent(
         cb?.onCustomViewHidden()
     }
 
-    DisposableEffect(fullscreenView) {
+    DisposableEffect(fullscreenView, pageFullscreen) {
         val activity = context.findActivity()
         val window = activity?.window
+        val hideSystemBars = fullscreenView != null || pageFullscreen
         if (activity != null && window != null) {
             val controller = WindowCompat.getInsetsController(window, window.decorView)
-            if (fullscreenView != null) {
+            if (hideSystemBars) {
                 controller.systemBarsBehavior =
                     WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
                 controller.hide(WindowInsetsCompat.Type.systemBars())
-                activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR
+                activity.requestedOrientation = if (fullscreenView != null) {
+                    ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR
+                } else {
+                    ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                }
             } else {
                 controller.show(WindowInsetsCompat.Type.systemBars())
                 activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
             }
         }
         onDispose {
-            if (fullscreenView != null && activity != null && window != null) {
+            if (hideSystemBars && activity != null && window != null) {
                 WindowCompat.getInsetsController(window, window.decorView)
                     .show(WindowInsetsCompat.Type.systemBars())
                 activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
@@ -507,6 +559,7 @@ private fun BrowserScreenContent(
                 mimeType = mime,
                 contentLength = length,
                 suggestedFileName = downloadCoordinator.guessFileName(url, disposition, mime),
+                referer = webViewManager.activePageUrl(),
             )
         }
         webViewManager.onContextMenu = { menu ->
@@ -573,7 +626,7 @@ private fun BrowserScreenContent(
     var history by remember { mutableStateOf(emptyList<com.ee.browser.data.db.entity.HistoryEntity>()) }
     var downloads by remember { mutableStateOf(emptyList<com.ee.browser.data.db.entity.DownloadEntity>()) }
 
-    LaunchedEffect(overlay, isEditing) {
+    LaunchedEffect(overlay, isEditing, selectedTabId) {
         if (overlay == OverlayPanel.Settings) {
             refreshCacheSize()
         }
@@ -594,6 +647,21 @@ private fun BrowserScreenContent(
         }
     }
 
+    LaunchedEffect(captureActive, captureTabId, selectedTabId) {
+        val tabId = captureTabId
+        if (!captureActive || tabId == null) return@LaunchedEffect
+        if (tabId != selectedTabId) {
+            stopCaptureSession()
+            if (overlay == OverlayPanel.Capture) overlay = OverlayPanel.None
+            return@LaunchedEffect
+        }
+        while (true) {
+            captureRequests = webViewManager.networkCaptureSnapshot(tabId)
+            captureRecording = webViewManager.isNetworkCaptureRecording()
+            delay(350)
+        }
+    }
+
     val desktopUaSignature = remember(tabs) {
         tabs.joinToString(separator = ",") { "${it.id}:${it.useDesktopUa}" }
     }
@@ -605,14 +673,18 @@ private fun BrowserScreenContent(
     val currentTab = tabs.find { it.id == selectedTabId }
     val currentState = webStates[selectedTabId]
         ?: TabWebState(tabId = selectedTabId, isPrivate = currentTab?.isPrivate == true)
+    val currentScanResult = scanResults[selectedTabId]
     val view = LocalView.current
+    val showingScanResult = !currentScanResult.isNullOrBlank()
     val immersiveBrowse = overlay == OverlayPanel.None &&
-        !currentState.isHome &&
+        (!currentState.isHome || showingScanResult) &&
         fullscreenView == null
     val tabThemeColors = remember { mutableStateMapOf<String, Color>() }
     val pageThemeColor = tabThemeColors[selectedTabId]
+    val scanChromeColor = EeColor.Background
     LaunchedEffect(
         immersiveBrowse,
+        showingScanResult,
         selectedTabId,
         currentState.url,
         currentState.awaitingFirstPaint,
@@ -621,6 +693,10 @@ private fun BrowserScreenContent(
         settings.pageNightMode,
     ) {
         if (!immersiveBrowse || currentState.awaitingFirstPaint) return@LaunchedEffect
+        if (showingScanResult) {
+            tabThemeColors[selectedTabId] = scanChromeColor
+            return@LaunchedEffect
+        }
         suspend fun readTheme() {
             val webView = webViewManager.getWebView(selectedTabId) ?: return
             val color = PageThemeColor.read(activity?.window, webView) ?: return
@@ -635,17 +711,21 @@ private fun BrowserScreenContent(
             readTheme()
         }
     }
-    val chromeTarget = if (immersiveBrowse) {
-        pageThemeColor ?: EeColor.SurfaceContainerLowest
-    } else {
-        EeColor.SurfaceContainerLowest
+    val chromeTarget = when {
+        showingScanResult && overlay == OverlayPanel.None -> EeColor.Background
+        immersiveBrowse -> pageThemeColor ?: EeColor.SurfaceContainerLowest
+        else -> EeColor.SurfaceContainerLowest
     }
     val chromeColor by animateColorAsState(
         targetValue = chromeTarget,
         animationSpec = tween(durationMillis = 320),
         label = "chromeTheme",
     )
-    val chromeTone = if (immersiveBrowse && pageThemeColor != null) chromeToneFor(chromeColor) else null
+    val chromeTone = if (immersiveBrowse && (pageThemeColor != null || showingScanResult)) {
+        chromeToneFor(chromeColor)
+    } else {
+        null
+    }
     SideEffect {
         val window = activity?.window ?: return@SideEffect
         val controller = WindowCompat.getInsetsController(window, view)
@@ -792,6 +872,10 @@ private fun BrowserScreenContent(
         if (imageGalleryUrls != null && (currentState.isHome || overlay != OverlayPanel.None)) {
             exitImageMode()
         }
+        if (captureActive && currentState.isHome) {
+            stopCaptureSession()
+            if (overlay == OverlayPanel.Capture) overlay = OverlayPanel.None
+        }
     }
 
     LaunchedEffect(
@@ -930,6 +1014,7 @@ private fun BrowserScreenContent(
             webViewManager.destroyTab(id)
         }
         webStates.remove(id)
+        scanResults.remove(id)
     }
 
     fun selectTab(id: String) {
@@ -946,6 +1031,7 @@ private fun BrowserScreenContent(
 
     fun navigate(raw: String) {
         val tab = tabManager.activeTab ?: return
+        scanResults.remove(tab.id)
         webViewManager.ensureTab(tab.id, tab.isPrivate)
         webViewManager.setActiveTab(tab.id)
         webViewManager.loadUrl(raw, searchEngine.queryTemplate)
@@ -954,6 +1040,36 @@ private fun BrowserScreenContent(
         closeMarkPicker()
         showTabs = false
         overlay = OverlayPanel.None
+    }
+
+    fun openScanResultTab(payload: String) {
+        val opener = tabManager.activeTab
+        val result = tabManager.create(
+            private = opener?.isPrivate == true,
+            useDesktopUa = settings.uaMode == UaMode.Desktop,
+            openerTabId = opener?.id,
+            closeOnBack = true,
+            title = EeStr.value.scanResultTitle,
+        )
+        result.evictedIds.forEach { (id, wasPrivate) ->
+            disposeTabResources(id, wasPrivate)
+        }
+        webViewManager.ensureTab(result.tab.id, result.tab.isPrivate)
+        webViewManager.setActiveTab(result.tab.id)
+        scanResults[result.tab.id] = payload
+        tabManager.updateMeta(
+            id = result.tab.id,
+            title = EeStr.value.scanResultTitle,
+            isHome = true,
+        )
+        showTabs = false
+        isEditing = false
+        overlay = OverlayPanel.None
+    }
+
+    fun searchScanResult(payload: String) {
+        val encoded = java.net.URLEncoder.encode(payload, Charsets.UTF_8.name())
+        navigate(searchEngine.queryTemplate.replace("%s", encoded))
     }
 
     val barcodeScanLauncher = rememberLauncherForActivityResult(
@@ -965,7 +1081,7 @@ private fun BrowserScreenContent(
             ?.trim()
             .orEmpty()
         if (payload.isNotEmpty()) {
-            navigate(payload)
+            openScanResultTab(payload)
         }
     }
 
@@ -1213,6 +1329,7 @@ private fun BrowserScreenContent(
     BackHandler {
         when {
             fullscreenView != null -> exitFullscreen()
+            pageFullscreen -> pageFullscreen = false
             contextMenu != null -> contextMenu = null
             pendingExternalUri != null -> pendingExternalUri = null
             pendingDownload != null -> pendingDownload = null
@@ -1225,7 +1342,13 @@ private fun BrowserScreenContent(
             findInPageOpen -> closeFindInPage()
             markPickerOpen -> closeMarkPicker()
             isEditing -> isEditing = false
-            overlay != OverlayPanel.None -> overlay = OverlayPanel.None
+            overlay != OverlayPanel.None -> {
+                if (overlay == OverlayPanel.Capture) {
+                    leaveCaptureDetails()
+                } else {
+                    overlay = OverlayPanel.None
+                }
+            }
             handleBrowseBack() -> Unit
             else -> {
                 val now = System.currentTimeMillis()
@@ -1238,6 +1361,10 @@ private fun BrowserScreenContent(
             }
         }
     }
+
+    val hideBrowserChrome = pageFullscreen &&
+        overlay == OverlayPanel.None &&
+        fullscreenView == null
 
     Box(
         modifier = modifier
@@ -1252,7 +1379,10 @@ private fun BrowserScreenContent(
     ) {
         // Sticky inset: system chooser under edge-to-edge can zero statusBars and
         // shove chrome upward; keep last non-zero pad except in video fullscreen.
-        val statusBarPad = rememberStickyStatusBarPadding(freeze = fullscreenView == null)
+        val statusBarPad = rememberStickyStatusBarPadding(
+            freeze = fullscreenView == null && !hideBrowserChrome,
+        )
+        if (!hideBrowserChrome) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1267,7 +1397,16 @@ private fun BrowserScreenContent(
         )
 
         // Home keeps a normal in-flow address bar.
-        if (overlay == OverlayPanel.None && currentState.isHome) {
+        if (overlay == OverlayPanel.None && !currentScanResult.isNullOrBlank()) {
+            ScanResultTopBar(
+                containerColor = if (chromeTone != null) chromeColor else EeColor.Background,
+                contentColor = chromeTone?.content ?: Color.Unspecified,
+                mutedColor = chromeTone?.muted ?: Color.Unspecified,
+            )
+        }
+
+        // Home keeps a normal in-flow address bar.
+        if (overlay == OverlayPanel.None && currentState.isHome && currentScanResult.isNullOrBlank()) {
             AddressBar(
                 title = "",
                 url = currentState.url,
@@ -1329,6 +1468,7 @@ private fun BrowserScreenContent(
                 onStopLoading = { webViewManager.stopLoading() },
                 onSearchEngineClick = { showSearchPicker = true },
             )
+        }
         }
 
         Box(
@@ -1466,6 +1606,90 @@ private fun BrowserScreenContent(
                         },
                     )
                 }
+                OverlayPanel.Sniffer -> {
+                    SnifferPanel(
+                        resources = sniffResources,
+                        onClose = { overlay = OverlayPanel.None },
+                        onRefresh = {
+                            webViewManager.collectPageResources { sniffResources = it }
+                        },
+                        onDownload = { item ->
+                            val webView = webViewManager.getWebView(selectedTabId)
+                            pendingDownload = PendingDownload(
+                                url = item.url,
+                                userAgent = webView?.settings?.userAgentString,
+                                contentDisposition = null,
+                                mimeType = item.mimeType,
+                                contentLength = item.contentLength,
+                                suggestedFileName = downloadCoordinator.guessFileName(
+                                    item.url,
+                                    null,
+                                    item.mimeType,
+                                ),
+                                referer = item.pageUrl.ifBlank { currentState.url },
+                            )
+                        },
+                        onCopyUrl = { url ->
+                            copyToClipboard("sniff_url", url, EeStr.value.urlCopied)
+                        },
+                        onOpenUrl = { url ->
+                            overlay = OverlayPanel.None
+                            navigate(url)
+                        },
+                    )
+                }
+                OverlayPanel.Capture -> {
+                    CapturePanel(
+                        requests = captureRequests,
+                        recording = captureRecording,
+                        showPause = !captureExitOnReturn,
+                        onClose = { leaveCaptureDetails() },
+                        onTogglePause = {
+                            if (webViewManager.isNetworkCaptureRecording()) {
+                                webViewManager.pauseNetworkCapture()
+                            } else {
+                                webViewManager.resumeNetworkCapture()
+                            }
+                            captureRecording = webViewManager.isNetworkCaptureRecording()
+                        },
+                        onClear = {
+                            captureTabId?.let { webViewManager.clearNetworkCapture(it) }
+                            captureRequests = emptyList()
+                        },
+                        onReloadPage = { webViewManager.reload() },
+                        onCopyUrl = { url ->
+                            copyToClipboard("capture_url", url, EeStr.value.urlCopied)
+                        },
+                        onCopyCurl = { curl ->
+                            copyToClipboard("capture_curl", curl, EeStr.value.urlCopied)
+                        },
+                        onOpenUrl = { url ->
+                            leaveCaptureDetails()
+                            navigate(url)
+                        },
+                    )
+                }
+                OverlayPanel.PageSource -> {
+                    PageSourcePanel(
+                        source = pageSourceHtml,
+                        loading = pageSourceLoading,
+                        onClose = {
+                            overlay = OverlayPanel.None
+                            pageSourceHtml = ""
+                            pageSourceLoading = false
+                        },
+                        onCopy = {
+                            copyToClipboard("page_source", pageSourceHtml, EeStr.value.textCopied)
+                        },
+                        onRefresh = {
+                            pageSourceLoading = true
+                            webViewManager.collectPageSource { html ->
+                                pageSourceHtml = html
+                                pageSourceLoading = false
+                            }
+                        },
+                    )
+                }
                 OverlayPanel.Settings -> {
                     SettingsPanel(
                         settings = settings,
@@ -1579,6 +1803,13 @@ private fun BrowserScreenContent(
                                 },
                             )
                         }
+                        !currentScanResult.isNullOrBlank() -> {
+                            ScanResultPage(
+                                result = currentScanResult.orEmpty(),
+                                containerColor = if (chromeTone != null) chromeColor else EeColor.Background,
+                                contentColor = chromeTone?.content ?: Color.Unspecified,
+                            )
+                        }
                         currentState.isHome -> {
                             HomePage(
                                 shortcuts = homeShortcuts,
@@ -1637,7 +1868,27 @@ private fun BrowserScreenContent(
                                         )
                                     }
                                 }
-                                if (currentState.slowLoadHint &&
+                                if (captureActive && captureTabId == selectedTabId && !hideBrowserChrome) {
+                                    CaptureHintBar(
+                                        recording = captureRecording,
+                                        onDetails = { overlay = OverlayPanel.Capture },
+                                        onTogglePause = {
+                                            if (webViewManager.isNetworkCaptureRecording()) {
+                                                webViewManager.pauseNetworkCapture()
+                                            } else {
+                                                webViewManager.resumeNetworkCapture()
+                                            }
+                                            captureRecording = webViewManager.isNetworkCaptureRecording()
+                                        },
+                                        onStop = {
+                                            webViewManager.pauseNetworkCapture()
+                                            captureRecording = false
+                                            captureExitOnReturn = true
+                                            overlay = OverlayPanel.Capture
+                                        },
+                                        modifier = Modifier.align(Alignment.BottomCenter),
+                                    )
+                                } else if (currentState.slowLoadHint &&
                                     (currentState.isLoading || currentState.awaitingFirstPaint)
                                 ) {
                                     SlowLoadHint(
@@ -1757,6 +2008,53 @@ private fun BrowserScreenContent(
                                 BrowserMenuAction.Settings -> {
                                     overlay = OverlayPanel.Settings
                                 }
+                                BrowserMenuAction.ResourceSniff -> {
+                                    if (!currentState.isHome) {
+                                        closeFindInPage()
+                                        closeMarkPicker()
+                                        isEditing = false
+                                        overlay = OverlayPanel.Sniffer
+                                        webViewManager.collectPageResources { sniffResources = it }
+                                    }
+                                }
+                                BrowserMenuAction.PageSource -> {
+                                    if (!currentState.isHome) {
+                                        closeFindInPage()
+                                        closeMarkPicker()
+                                        isEditing = false
+                                        pageSourceHtml = ""
+                                        pageSourceLoading = true
+                                        overlay = OverlayPanel.PageSource
+                                        webViewManager.collectPageSource { html ->
+                                            pageSourceHtml = html
+                                            pageSourceLoading = false
+                                        }
+                                    }
+                                }
+                                BrowserMenuAction.NetworkCapture -> {
+                                    if (!currentState.isHome) {
+                                        closeFindInPage()
+                                        closeMarkPicker()
+                                        isEditing = false
+                                        overlay = OverlayPanel.None
+                                        if (captureActive && captureTabId != selectedTabId) {
+                                            stopCaptureSession()
+                                        }
+                                        webViewManager.clearNetworkCapture(selectedTabId)
+                                        webViewManager.startNetworkCapture(selectedTabId)
+                                        captureRequests = emptyList()
+                                        captureRecording = true
+                                        captureActive = true
+                                        captureTabId = selectedTabId
+                                        captureExitOnReturn = false
+                                    }
+                                }
+                                BrowserMenuAction.Fullscreen -> {
+                                    closeFindInPage()
+                                    closeMarkPicker()
+                                    isEditing = false
+                                    pageFullscreen = true
+                                }
                                 BrowserMenuAction.Favorite -> addFavorite(asShortcut = false)
                                 BrowserMenuAction.NightMode -> {
                                     scope.launch {
@@ -1817,14 +2115,30 @@ private fun BrowserScreenContent(
                                     null,
                                     null,
                                 ),
+                                referer = currentState.url,
                             )
                         },
                     )
                 }
             }
+            if (!currentScanResult.isNullOrBlank() && overlay == OverlayPanel.None && !hideBrowserChrome) {
+                ScanResultHintBar(
+                    onCopy = {
+                        copyToClipboard("scan_result", currentScanResult.orEmpty(), EeStr.value.textCopied)
+                    },
+                    onSearch = { searchScanResult(currentScanResult.orEmpty()) },
+                    onVisit = {
+                        val payload = currentScanResult.orEmpty()
+                        if (payload.isNotBlank()) navigate(payload)
+                    },
+                    containerColor = if (chromeTone != null) chromeColor else EeColor.Background,
+                    contentColor = chromeTone?.content ?: Color.Unspecified,
+                    modifier = Modifier.align(Alignment.BottomCenter),
+                )
+            }
         }
 
-        if (overlay == OverlayPanel.None) {
+        if (overlay == OverlayPanel.None && !hideBrowserChrome) {
             val showFindBar = findInPageOpen && !showMenu && !currentState.isHome
             val showMarkBar = markPickerOpen && !showMenu && !currentState.isHome
             if (showFindBar) {
@@ -1885,7 +2199,7 @@ private fun BrowserScreenContent(
                     )
                 } else {
                     BottomToolbarMode.Browse(
-                        canGoBack = currentState.canGoBack || !currentState.isHome,
+                        canGoBack = currentState.canGoBack || !currentState.isHome || showingScanResult,
                         canGoForward = currentState.canGoForward,
                         tabCount = tabs.size.coerceAtLeast(1),
                         isPrivateTab = currentTab?.isPrivate == true,
@@ -1893,6 +2207,7 @@ private fun BrowserScreenContent(
                         onForward = { webViewManager.goForward() },
                         onHome = {
                             showTabs = false
+                            scanResults.remove(selectedTabId)
                             webViewManager.setActiveTab(selectedTabId)
                             webViewManager.goHome(allowReturnToPage = true)
                             isEditing = false
@@ -1925,6 +2240,22 @@ private fun BrowserScreenContent(
         }
     }
 
+        if (hideBrowserChrome) {
+            BrowserIconButton(
+                imageVector = EeIcons.FullscreenExit,
+                contentDescription = EeStr.value.exitFullscreen,
+                onClick = { pageFullscreen = false },
+                tint = EeColor.TextPrimary,
+                iconSize = 20.dp,
+                hitSize = 40.dp,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(top = 10.dp, end = 10.dp)
+                    .clip(CircleShape)
+                    .background(EeColor.SurfaceContainerLowest.copy(alpha = 0.82f)),
+            )
+        }
+
         if (searchFlyProgress >= 0f) {
             HomeSearchFlyOverlay(
                 progress = searchFlyProgress,
@@ -1953,6 +2284,7 @@ private fun BrowserScreenContent(
                     mimeType = pending.mimeType,
                     contentLength = pending.contentLength,
                     customFileName = fileName,
+                    referer = pending.referer,
                 )
                 Toast.makeText(context, EeStr.value.downloadStarted, Toast.LENGTH_SHORT).show()
             },
