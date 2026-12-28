@@ -86,6 +86,7 @@ import com.ee.browser.feature.bookmark.BookmarkRepository
 import com.ee.browser.feature.bookmark.glyphForTitle
 import com.ee.browser.feature.download.DownloadCoordinator
 import com.ee.browser.feature.download.DownloadRepository
+import com.ee.browser.feature.lanshare.LanShareController
 import com.ee.browser.feature.capture.CapturedRequest
 import com.ee.browser.feature.sniff.SniffedResource
 import com.ee.browser.feature.history.HistoryRepository
@@ -142,6 +143,7 @@ private enum class OverlayPanel {
     None,
     Library,
     Downloads,
+    LanShare,
     Settings,
     Sniffer,
     Capture,
@@ -253,6 +255,10 @@ private fun BrowserScreenContent(
     val downloadCoordinator = remember {
         DownloadCoordinator(context, downloadRepository, scope)
     }
+    val lanShareController = remember {
+        LanShareController(context, downloadRepository, downloadCoordinator)
+    }
+    val lanShareState by lanShareController.state.collectAsState()
 
     val webViewManager = remember {
         WebViewManager(
@@ -631,7 +637,7 @@ private fun BrowserScreenContent(
             refreshCacheSize()
         }
         when (overlay) {
-            OverlayPanel.Downloads -> {
+            OverlayPanel.Downloads, OverlayPanel.LanShare -> {
                 downloadRepository.downloads.collect { downloads = it }
             }
             OverlayPanel.Library -> {
@@ -644,6 +650,18 @@ private fun BrowserScreenContent(
                     launch { historyRepository.entries.collect { history = it } }
                 }
             }
+        }
+    }
+
+    LaunchedEffect(overlay) {
+        if (overlay != OverlayPanel.Downloads && overlay != OverlayPanel.LanShare) {
+            lanShareController.stop()
+        }
+    }
+
+    LaunchedEffect(lanShareState.running, overlay) {
+        if (overlay == OverlayPanel.LanShare && !lanShareState.running) {
+            overlay = OverlayPanel.Downloads
         }
     }
 
@@ -959,7 +977,7 @@ private fun BrowserScreenContent(
     }
 
     val lifecycleOwner = LocalLifecycleOwner.current
-    DisposableEffect(lifecycleOwner, webViewManager) {
+    DisposableEffect(lifecycleOwner, webViewManager, lanShareController) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
                 Lifecycle.Event.ON_PAUSE -> {
@@ -980,6 +998,7 @@ private fun BrowserScreenContent(
                     }
                 }
                 Lifecycle.Event.ON_STOP -> {
+                    lanShareController.stop()
                     val s = latestSettings.value
                     if (s.hasClearOnExit) {
                         // Survives process death; cleared on next ON_RESUME if user comes back.
@@ -999,6 +1018,7 @@ private fun BrowserScreenContent(
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
+            lanShareController.stop()
             if (activity?.isFinishing == true) {
                 performClearOnExitIfNeeded()
             }
@@ -1343,10 +1363,10 @@ private fun BrowserScreenContent(
             markPickerOpen -> closeMarkPicker()
             isEditing -> isEditing = false
             overlay != OverlayPanel.None -> {
-                if (overlay == OverlayPanel.Capture) {
-                    leaveCaptureDetails()
-                } else {
-                    overlay = OverlayPanel.None
+                when (overlay) {
+                    OverlayPanel.Capture -> leaveCaptureDetails()
+                    OverlayPanel.LanShare -> overlay = OverlayPanel.Downloads
+                    else -> overlay = OverlayPanel.None
                 }
             }
             handleBrowseBack() -> Unit
@@ -1603,6 +1623,54 @@ private fun BrowserScreenContent(
                                     Toast.LENGTH_SHORT,
                                 ).show()
                             }
+                        },
+                        shareRunning = lanShareState.running,
+                        onLanShare = {
+                            if (lanShareState.running) {
+                                lanShareController.stop()
+                            } else {
+                                when (lanShareController.start()) {
+                                    LanShareController.StartResult.Started,
+                                    LanShareController.StartResult.AlreadyRunning,
+                                    -> overlay = OverlayPanel.LanShare
+                                    LanShareController.StartResult.NoLanAddress -> {
+                                        Toast.makeText(
+                                            context,
+                                            EeStr.value.lanShareNoWifi,
+                                            Toast.LENGTH_SHORT,
+                                        ).show()
+                                    }
+                                    LanShareController.StartResult.Failed -> {
+                                        Toast.makeText(
+                                            context,
+                                            EeStr.value.lanShareFailed,
+                                            Toast.LENGTH_SHORT,
+                                        ).show()
+                                    }
+                                }
+                            }
+                        },
+                    )
+                }
+                OverlayPanel.LanShare -> {
+                    LanSharePanel(
+                        state = lanShareState,
+                        onBack = { overlay = OverlayPanel.Downloads },
+                        onCopy = {
+                            if (lanShareState.url.isNotBlank()) {
+                                UiFeedback.copyText(
+                                    context,
+                                    lanShareState.url,
+                                    toastMessage = EeStr.value.lanShareCopied,
+                                )
+                            }
+                        },
+                        onStop = {
+                            lanShareController.stop()
+                            overlay = OverlayPanel.Downloads
+                        },
+                        onUploadEnabled = { enabled ->
+                            lanShareController.setUploadEnabled(enabled)
                         },
                     )
                 }

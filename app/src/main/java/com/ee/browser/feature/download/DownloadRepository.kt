@@ -16,6 +16,8 @@ class DownloadRepository(
 
     suspend fun findBySystemId(systemId: Long): DownloadEntity? = dao.findBySystemId(systemId)
 
+    suspend fun findById(id: Long): DownloadEntity? = dao.findById(id)
+
     suspend fun activeDownloads(): List<DownloadEntity> =
         dao.findByStatuses(
             listOf(DownloadStatus.Queued, DownloadStatus.Running, DownloadStatus.Paused),

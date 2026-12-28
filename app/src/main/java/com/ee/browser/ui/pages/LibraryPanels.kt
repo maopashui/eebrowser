@@ -204,6 +204,8 @@ fun DownloadsPanel(
     onBatchDelete: (List<DownloadEntity>, deleteLocalFile: Boolean) -> Unit,
     onNewDownload: (url: String, fileName: String) -> Unit,
     onClear: (deleteLocalFiles: Boolean) -> Unit,
+    shareRunning: Boolean = false,
+    onLanShare: () -> Unit = {},
 ) {
     val str = LocalEeStrings.current
     var confirmClear by remember { mutableStateOf(false) }
@@ -410,13 +412,24 @@ fun DownloadsPanel(
                                     }
                                     .padding(horizontal = EeSpacing.Lg),
                             )
-                            Text(
-                                text = str.newDownload,
-                                style = EeTypography.bodyMedium.copy(color = EeColor.TextPrimary),
-                                modifier = Modifier
-                                    .clickable { showNewDialog = true }
-                                    .padding(horizontal = EeSpacing.Lg),
-                            )
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    text = str.newDownload,
+                                    style = EeTypography.bodyMedium.copy(color = EeColor.TextPrimary),
+                                    modifier = Modifier
+                                        .clickable { showNewDialog = true }
+                                        .padding(horizontal = EeSpacing.Md),
+                                )
+                                Text(
+                                    text = if (shareRunning) str.lanShareStop else str.lanShare,
+                                    style = EeTypography.bodyMedium.copy(
+                                        color = if (shareRunning) EeColor.Error else EeColor.TextPrimary,
+                                    ),
+                                    modifier = Modifier
+                                        .clickable(onClick = onLanShare)
+                                        .padding(start = EeSpacing.Sm, end = EeSpacing.Lg),
+                                )
+                            }
                         }
                     }
                 }

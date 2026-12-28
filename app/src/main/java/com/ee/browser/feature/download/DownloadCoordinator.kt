@@ -7,6 +7,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
+import android.provider.OpenableColumns
 import android.provider.Settings
 import android.util.Base64
 import android.webkit.CookieManager
@@ -25,6 +26,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
+import java.io.InputStream
 import java.io.OutputStream
 import java.net.HttpURLConnection
 import java.net.URL
@@ -246,6 +248,90 @@ class DownloadCoordinator(
             repository.all().forEach(::deleteLocalFile)
         }
         repository.clear()
+    }
+
+    fun localFileAvailable(entity: DownloadEntity): Boolean = openLocalInput(entity)?.use { true } == true
+
+    fun localFileSize(entity: DownloadEntity): Long {
+        if (entity.localUri.isBlank()) return entity.bytesDownloaded
+        val uri = runCatching { Uri.parse(entity.localUri) }.getOrNull() ?: return entity.bytesDownloaded
+        if (uri.scheme == "file") {
+            val length = uri.path?.let(::File)?.length() ?: -1L
+            return if (length >= 0L) length else entity.bytesDownloaded
+        }
+        val queried = runCatching {
+            appContext.contentResolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)
+                ?.use { cursor ->
+                    if (cursor.moveToFirst()) {
+                        val index = cursor.getColumnIndex(OpenableColumns.SIZE)
+                        if (index >= 0) cursor.getLong(index) else -1L
+                    } else {
+                        -1L
+                    }
+                }
+        }.getOrNull()
+        return queried?.takeIf { it >= 0L } ?: entity.bytesDownloaded
+    }
+
+    fun openLocalInput(entity: DownloadEntity): InputStream? {
+        if (entity.status != DownloadStatus.Successful || entity.localUri.isBlank()) return null
+        val uri = runCatching { Uri.parse(entity.localUri) }.getOrNull() ?: return null
+        return if (uri.scheme == "file") {
+            val file = uri.path?.let(::File) ?: return null
+            if (!file.exists() || !file.isFile) return null
+            runCatching { file.inputStream() }.getOrNull()
+        } else {
+            runCatching { appContext.contentResolver.openInputStream(uri) }.getOrNull()
+        }
+    }
+
+    suspend fun importUploadedFile(
+        rawFileName: String,
+        mimeType: String,
+        input: InputStream,
+    ): DownloadEntity? = withContext(Dispatchers.IO) {
+        val leafName = rawFileName.substringAfterLast('/').substringAfterLast('\\')
+        val fileName = sanitizeFileName(leafName)
+        val resolvedMime = mimeType.substringBefore(';').trim()
+            .ifBlank {
+                val ext = fileName.substringAfterLast('.', "").lowercase()
+                MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext).orEmpty()
+            }
+            .ifBlank { "application/octet-stream" }
+        var target: OutputTarget? = null
+        try {
+            target = createOutputTarget(fileName, resolvedMime)
+            var written = 0L
+            val buffer = ByteArray(16 * 1024)
+            target.stream.use { output ->
+                while (true) {
+                    val read = input.read(buffer)
+                    if (read < 0) break
+                    written += read
+                    if (written > MAX_LAN_UPLOAD_BYTES) {
+                        throw IllegalStateException("Upload too large")
+                    }
+                    output.write(buffer, 0, read)
+                }
+                output.flush()
+            }
+            target.onComplete()
+            val entity = DownloadEntity(
+                systemId = taskSeq.incrementAndGet(),
+                url = "lan://upload",
+                fileName = fileName,
+                mimeType = resolvedMime,
+                localUri = target.uriString,
+                status = DownloadStatus.Successful,
+                bytesDownloaded = written,
+                totalBytes = written,
+            )
+            val rowId = repository.insert(entity)
+            entity.copy(id = rowId)
+        } catch (_: Throwable) {
+            target?.onAbort()
+            null
+        }
     }
 
     private fun deleteLocalFile(entity: DownloadEntity) {
@@ -565,5 +651,9 @@ class DownloadCoordinator(
     private fun sanitizeFileName(raw: String): String {
         val cleaned = raw.trim().replace(Regex("[\\\\/:*?\"<>|]"), "_")
         return cleaned.ifBlank { "download.bin" }
+    }
+
+    companion object {
+        private const val MAX_LAN_UPLOAD_BYTES = 512L * 1024L * 1024L
     }
 }

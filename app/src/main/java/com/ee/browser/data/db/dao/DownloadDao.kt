@@ -23,6 +23,9 @@ interface DownloadDao {
     @Query("SELECT * FROM downloads WHERE systemId = :systemId LIMIT 1")
     suspend fun findBySystemId(systemId: Long): DownloadEntity?
 
+    @Query("SELECT * FROM downloads WHERE id = :id LIMIT 1")
+    suspend fun findById(id: Long): DownloadEntity?
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insert(entity: DownloadEntity): Long
 
