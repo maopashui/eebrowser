@@ -20,3 +20,6 @@ out/
 *.keystore
 *.jks
 google-services.json
+*.idsig
+/design/
+/releases/
