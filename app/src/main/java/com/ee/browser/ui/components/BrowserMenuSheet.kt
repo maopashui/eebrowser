@@ -63,6 +63,8 @@ enum class BrowserMenuAction {
     ResourceSniff,
     NetworkCapture,
     PageSource,
+    Scripts,
+    Cookies,
     Share,
     Exit,
 }
@@ -136,6 +138,8 @@ private fun menuItems(
         icon = EeIcons.Code,
         enabled = pageSearchEnabled,
     ),
+    BrowserMenuItem(BrowserMenuAction.Scripts, str.scripts, EeIcons.Script),
+    BrowserMenuItem(BrowserMenuAction.Cookies, str.cookies, EeIcons.Cookie),
     BrowserMenuItem(BrowserMenuAction.Fullscreen, str.fullscreen, EeIcons.Fullscreen),
 )
 

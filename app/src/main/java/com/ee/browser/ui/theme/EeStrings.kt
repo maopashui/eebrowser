@@ -77,6 +77,9 @@ data class EeStrings(
     val pageSourceLoading: String,
     val pageSourceEmpty: String,
     val pageSourceEmptyHint: String,
+    val userScript: UserScriptStrings,
+    val cookieUi: CookieUiStrings,
+    val mediaUi: MediaPermissionStrings,
     val copySource: String,
     val networkCapture: String,
     val capturePause: String,
@@ -259,6 +262,11 @@ data class EeStrings(
     val scanTorchOff: String,
     val scanNoCodeInImage: String,
     val cameraPermissionDenied: String,
+    val geolocationTitle: String,
+    val geolocationMessage: (String) -> String,
+    val geolocationAllow: String,
+    val geolocationDeny: String,
+    val geolocationPermissionDenied: String,
     val scanUnavailable: String,
     val scanVisit: String,
     val scanSearch: String,
@@ -267,6 +275,72 @@ data class EeStrings(
     val defaultBrowserSummary: String,
     val defaultBrowserAlready: String,
     val defaultBrowserOpenSettings: String,
+) {
+    val scripts: String get() = userScript.title
+    val scriptImport: String get() = userScript.import
+    val scriptNew: String get() = userScript.new
+    val scriptEdit: String get() = userScript.edit
+    val scriptEmpty: String get() = userScript.empty
+    val scriptEmptyHint: String get() = userScript.emptyHint
+    val scriptName: String get() = userScript.name
+    val scriptMatch: String get() = userScript.match
+    val scriptMatchHint: String get() = userScript.matchHint
+    val scriptSource: String get() = userScript.source
+    val scriptDeleteTitle: String get() = userScript.deleteTitle
+    val scriptImportFailed: String get() = userScript.importFailed
+    val scriptImported: String get() = userScript.imported
+    val cookies: String get() = cookieUi.title
+    val cookieImport: String get() = cookieUi.import
+    val cookieNew: String get() = cookieUi.new
+    val cookieEdit: String get() = cookieUi.edit
+    val cookieEmpty: String get() = cookieUi.empty
+    val cookieEmptyHint: String get() = cookieUi.emptyHint
+    val cookieHost: String get() = cookieUi.host
+    val cookieHostHint: String get() = cookieUi.hostHint
+    val cookieValue: String get() = cookieUi.value
+    val cookieValueHint: String get() = cookieUi.valueHint
+    val cookieDeleteTitle: String get() = cookieUi.deleteTitle
+    val cookieImportFailed: String get() = cookieUi.importFailed
+    val cookieImported: String get() = cookieUi.imported
+    val cookieCount: (Int) -> String get() = cookieUi.count
+}
+
+data class UserScriptStrings(
+    val title: String,
+    val import: String,
+    val new: String,
+    val edit: String,
+    val empty: String,
+    val emptyHint: String,
+    val name: String,
+    val match: String,
+    val matchHint: String,
+    val source: String,
+    val deleteTitle: String,
+    val importFailed: String,
+    val imported: String,
+)
+
+data class MediaPermissionStrings(
+    val message: (String, Boolean, Boolean) -> String,
+    val denied: String,
+)
+
+data class CookieUiStrings(
+    val title: String,
+    val import: String,
+    val new: String,
+    val edit: String,
+    val empty: String,
+    val emptyHint: String,
+    val host: String,
+    val hostHint: String,
+    val value: String,
+    val valueHint: String,
+    val deleteTitle: String,
+    val importFailed: String,
+    val imported: String,
+    val count: (Int) -> String,
 )
 
 val ZhStrings = EeStrings(
@@ -328,6 +402,47 @@ val ZhStrings = EeStrings(
     pageSourceLoading = "正在读取页面源码",
     pageSourceEmpty = "无法读取页面源码",
     pageSourceEmptyHint = "请确认页面已加载完成后再试",
+    userScript = UserScriptStrings(
+        title = "脚本",
+        import = "导入",
+        new = "新建",
+        edit = "编辑脚本",
+        empty = "还没有脚本",
+        emptyHint = "导入 .js 文件，或新建一段脚本",
+        name = "名称",
+        match = "匹配规则",
+        matchHint = "用 * 表示全部站点，多个规则用逗号分隔，例如 *://*.example.com/*",
+        source = "脚本内容",
+        deleteTitle = "删除脚本",
+        importFailed = "无法导入该脚本",
+        imported = "脚本已导入",
+    ),
+    cookieUi = CookieUiStrings(
+        title = "Cookies",
+        import = "导入",
+        new = "新建",
+        edit = "编辑 Cookies",
+        empty = "还没有导入的 Cookies",
+        emptyHint = "导入 cookies.txt / JSON，或按站点新建",
+        host = "站点",
+        hostHint = "填写域名，例如 example.com",
+        value = "Cookies",
+        valueHint = "每行或用分号分隔 name=value，也支持 cookies.txt 与 JSON",
+        deleteTitle = "删除 Cookies",
+        importFailed = "无法导入 Cookies",
+        imported = "Cookies 已导入",
+        count = { "${it} 条" },
+    ),
+    mediaUi = MediaPermissionStrings(
+        message = { host, camera, mic ->
+            when {
+                camera && mic -> "$host 想使用摄像头和麦克风"
+                camera -> "$host 想使用摄像头"
+                else -> "$host 想使用麦克风"
+            }
+        },
+        denied = "未授予摄像头或麦克风权限，网页无法进行视频验证或通话",
+    ),
     copySource = "复制",
     networkCapture = "网络抓包",
     capturePause = "暂停",
@@ -503,6 +618,11 @@ val ZhStrings = EeStrings(
     scanTorchOff = "打开闪光灯",
     scanNoCodeInImage = "未识别到二维码或条码",
     cameraPermissionDenied = "需要相机权限才能扫描",
+    geolocationTitle = "位置权限",
+    geolocationMessage = { "$it 想获取你的位置信息" },
+    geolocationAllow = "允许",
+    geolocationDeny = "拒绝",
+    geolocationPermissionDenied = "未授予定位权限，网页无法获取位置",
     scanUnavailable = "无法打开相机",
     scanVisit = "访问",
     scanSearch = "搜索",
@@ -572,6 +692,47 @@ val EnStrings = EeStrings(
     pageSourceLoading = "Reading page source",
     pageSourceEmpty = "Could not read page source",
     pageSourceEmptyHint = "Wait until the page finishes loading, then try again",
+    userScript = UserScriptStrings(
+        title = "Scripts",
+        import = "Import",
+        new = "New",
+        edit = "Edit script",
+        empty = "No scripts yet",
+        emptyHint = "Import a .js file, or create a new script",
+        name = "Name",
+        match = "Match rules",
+        matchHint = "Use * for all sites. Separate multiple rules with commas, e.g. *://*.example.com/*",
+        source = "Script source",
+        deleteTitle = "Delete script",
+        importFailed = "Could not import this script",
+        imported = "Script imported",
+    ),
+    cookieUi = CookieUiStrings(
+        title = "Cookies",
+        import = "Import",
+        new = "New",
+        edit = "Edit cookies",
+        empty = "No imported cookies yet",
+        emptyHint = "Import cookies.txt / JSON, or add cookies for a site",
+        host = "Site",
+        hostHint = "Enter a domain, e.g. example.com",
+        value = "Cookies",
+        valueHint = "Use name=value pairs, cookies.txt, or JSON",
+        deleteTitle = "Delete cookies",
+        importFailed = "Could not import cookies",
+        imported = "Cookies imported",
+        count = { "$it cookies" },
+    ),
+    mediaUi = MediaPermissionStrings(
+        message = { host, camera, mic ->
+            when {
+                camera && mic -> "$host wants to use your camera and microphone"
+                camera -> "$host wants to use your camera"
+                else -> "$host wants to use your microphone"
+            }
+        },
+        denied = "Camera or microphone permission was denied",
+    ),
     copySource = "Copy",
     networkCapture = "Network capture",
     capturePause = "Pause",
@@ -747,6 +908,11 @@ val EnStrings = EeStrings(
     scanTorchOff = "Turn on flash",
     scanNoCodeInImage = "No QR or barcode found",
     cameraPermissionDenied = "Camera permission is required to scan",
+    geolocationTitle = "Location permission",
+    geolocationMessage = { "$it wants to use your location" },
+    geolocationAllow = "Allow",
+    geolocationDeny = "Deny",
+    geolocationPermissionDenied = "Location permission was denied",
     scanUnavailable = "Unable to open the camera",
     scanVisit = "Visit",
     scanSearch = "Search",

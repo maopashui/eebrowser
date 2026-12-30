@@ -50,6 +50,9 @@ class TabManager(
         closeOnBack: Boolean = false,
         startAsHome: Boolean = true,
         title: String? = null,
+        url: String = "",
+        isScriptManager: Boolean = false,
+        isCookieManager: Boolean = false,
     ): CreateTabResult {
         val evicted = mutableListOf<Pair<String, Boolean>>()
         while (_tabs.value.size >= maxTabs) {
@@ -66,8 +69,11 @@ class TabManager(
                 private -> TabTitles.PRIVATE_HOME
                 else -> "新标签页"
             },
+            url = url,
             isPrivate = private,
             isHome = startAsHome,
+            isScriptManager = isScriptManager,
+            isCookieManager = isCookieManager,
             useDesktopUa = useDesktopUa,
             openerTabId = openerTabId,
             closeOnBack = closeOnBack,
@@ -132,12 +138,16 @@ class TabManager(
         title: String? = null,
         url: String? = null,
         isHome: Boolean? = null,
+        isScriptManager: Boolean? = null,
+        isCookieManager: Boolean? = null,
     ) {
         val current = _tabs.value.find { it.id == id } ?: return
         val next = current.copy(
             title = title ?: current.title,
             url = url ?: current.url,
             isHome = isHome ?: current.isHome,
+            isScriptManager = isScriptManager ?: current.isScriptManager,
+            isCookieManager = isCookieManager ?: current.isCookieManager,
         )
         if (next == current) return
         _tabs.update { list ->
@@ -160,11 +170,18 @@ class TabManager(
             Tab(
                 id = it.id,
                 title = it.title.ifBlank {
-                    if (it.isHome) TabTitles.HOME else UrlUtils.displayTitle(it.title, it.url)
+                    when {
+                        it.isScriptManager -> "脚本"
+                        it.isCookieManager -> "Cookies"
+                        it.isHome -> TabTitles.HOME
+                        else -> UrlUtils.displayTitle(it.title, it.url)
+                    }
                 },
                 url = it.url,
                 isPrivate = false,
-                isHome = it.isHome || it.url.isBlank(),
+                isHome = if (it.isScriptManager || it.isCookieManager) false else (it.isHome || it.url.isBlank()),
+                isScriptManager = it.isScriptManager,
+                isCookieManager = it.isCookieManager,
                 useDesktopUa = it.useDesktopUa,
             )
         }.ifEmpty {
@@ -196,6 +213,8 @@ class TabManager(
                     title = it.title,
                     url = it.url,
                     isHome = it.isHome,
+                    isScriptManager = it.isScriptManager,
+                    isCookieManager = it.isCookieManager,
                     useDesktopUa = it.useDesktopUa,
                 )
             },

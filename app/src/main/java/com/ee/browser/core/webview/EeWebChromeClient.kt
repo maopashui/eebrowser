@@ -4,6 +4,8 @@ import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Message
 import android.view.View
+import android.webkit.GeolocationPermissions
+import android.webkit.PermissionRequest
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebView
@@ -23,6 +25,13 @@ class EeWebChromeClient(
         resultMsg: Message,
     ) -> Boolean = { _, _, _ -> false },
     private val onCloseWindow: () -> Unit = {},
+    private val onGeolocationPrompt: (
+        origin: String,
+        callback: GeolocationPermissions.Callback,
+    ) -> Unit = { origin, callback -> callback.invoke(origin, false, false) },
+    private val onGeolocationHidePrompt: () -> Unit = {},
+    private val onMediaPermissionRequest: (PermissionRequest) -> Unit = { it.deny() },
+    private val onMediaPermissionCanceled: (PermissionRequest) -> Unit = {},
 ) : WebChromeClient() {
 
     private var lastEmittedProgress = -1
@@ -111,6 +120,33 @@ class EeWebChromeClient(
 
     override fun onCloseWindow(window: WebView?) {
         onCloseWindow()
+    }
+
+    override fun onGeolocationPermissionsShowPrompt(
+        origin: String?,
+        callback: GeolocationPermissions.Callback?,
+    ) {
+        if (callback == null) return
+        val safeOrigin = origin.orEmpty()
+        if (safeOrigin.isBlank()) {
+            callback.invoke(safeOrigin, false, false)
+            return
+        }
+        onGeolocationPrompt(safeOrigin, callback)
+    }
+
+    override fun onGeolocationPermissionsHidePrompt() {
+        onGeolocationHidePrompt()
+    }
+
+    override fun onPermissionRequest(request: PermissionRequest?) {
+        if (request == null) return
+        onMediaPermissionRequest(request)
+    }
+
+    override fun onPermissionRequestCanceled(request: PermissionRequest?) {
+        if (request == null) return
+        onMediaPermissionCanceled(request)
     }
 
     companion object {

@@ -70,13 +70,20 @@ fun BrowserPanelScaffold(
         if (scrollable) {
             Column(
                 modifier = Modifier
-                    .fillMaxSize()
+                    .weight(1f)
+                    .fillMaxWidth()
                     .verticalScroll(rememberScrollState()),
             ) {
                 content()
             }
         } else {
-            content()
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+            ) {
+                content()
+            }
         }
     }
 }

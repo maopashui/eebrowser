@@ -26,6 +26,7 @@ class EeWebViewClient(
      * return true after handling. [url] is http(s) only.
      */
     private val onOpenInNewTab: (url: String) -> Boolean = { false },
+    private val onBeforeMainFrameNavigation: (url: String) -> Unit = {},
 ) : WebViewClient() {
 
     override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
@@ -36,6 +37,9 @@ class EeWebViewClient(
             return true
         }
         if (scheme != "http" && scheme != "https") return false
+        if (request.isForMainFrame) {
+            onBeforeMainFrameNavigation(uri.toString())
+        }
         if (request.isForMainFrame &&
             !request.isRedirect &&
             request.hasGesture() &&

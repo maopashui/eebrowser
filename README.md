@@ -27,6 +27,8 @@ EE 是一款面向 Android 手机的轻量浏览器。界面使用 Jetpack Compo
 - 前进 / 后退、下拉刷新、全屏浏览
 - 桌面版 / 手机版 UA，支持自定义 UA
 - 页内查找、扫码打开链接
+- 网页定位：站点请求位置时弹出授权，系统定位权限按需申请
+- 网页摄像头 / 麦克风：人脸验证、视频通话等站点请求时弹出授权
 - 网页可拉起外部应用，并支持文件上传与相机采集
 
 ### 页面工具
@@ -35,6 +37,8 @@ EE 是一款面向 Android 手机的轻量浏览器。界面使用 Jetpack Compo
 - 页面资源嗅探（视频 / 音频 / 图片 / 文件）
 - 网页网络抓包，可查看请求详情并复制 curl
 - 查看页面源码
+- 用户脚本：菜单打开独立标签页，支持导入、编辑、启用和按站点匹配注入
+- Cookies 管理：菜单打开独立标签页，支持导入、编辑；访问对应站点时优先使用已导入的 Cookies
 - 按站点标记广告元素
 
 ### 下载与分享
@@ -94,7 +98,10 @@ Release 包启用了代码压缩和资源收缩：
 | `ACCESS_NETWORK_STATE` | 判断网络状态 |
 | `WRITE_EXTERNAL_STORAGE`（仅 API 28 及以下） | 旧系统下载落盘 |
 | `REQUEST_INSTALL_PACKAGES` | 安装已下载的 APK |
-| `CAMERA` | 扫码 |
+| `CAMERA` | 扫码、网页摄像头 |
+| `RECORD_AUDIO` | 网页麦克风 |
+| `MODIFY_AUDIO_SETTINGS` | 网页通话音频 |
+| `ACCESS_COARSE_LOCATION` / `ACCESS_FINE_LOCATION` | 网页定位服务 |
 
 应用允许明文 HTTP 流量，以便访问局域网地址和部分站点。
 
@@ -104,7 +111,7 @@ Release 包启用了代码压缩和资源收缩：
 app/src/main/java/com/ee/browser/
   core/          WebView、导航、安全状态
   data/          Room、偏好设置
-  feature/       下载、书签、广告拦截、嗅探、抓包、扫码、局域网分享等
+  feature/       下载、书签、广告拦截、嗅探、抓包、扫码、局域网分享、用户脚本等
   ui/            Compose 界面
 ```
 

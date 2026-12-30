@@ -84,6 +84,8 @@ class TabSnapshotStore(
         .put("title", title)
         .put("url", url)
         .put("isHome", isHome)
+        .put("isScriptManager", isScriptManager)
+        .put("isCookieManager", isCookieManager)
         .put("useDesktopUa", useDesktopUa)
 
     private fun JSONObject.toTabSnapshot(): TabSnapshot = TabSnapshot(
@@ -91,6 +93,8 @@ class TabSnapshotStore(
         title = optString("title"),
         url = optString("url"),
         isHome = optBoolean("isHome", optString("url").isBlank()),
+        isScriptManager = optBoolean("isScriptManager", false),
+        isCookieManager = optBoolean("isCookieManager", false),
         useDesktopUa = optBoolean("useDesktopUa", false),
     )
 }

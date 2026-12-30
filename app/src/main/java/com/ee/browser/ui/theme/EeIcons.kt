@@ -466,6 +466,42 @@ object EeIcons {
         }
     }
 
+    val Script: ImageVector by lazy {
+        thinIcon("Script") {
+            moveTo(7.2f, 4.4f)
+            lineTo(14.2f, 4.4f)
+            lineTo(17.6f, 7.8f)
+            lineTo(17.6f, 19.6f)
+            lineTo(7.2f, 19.6f)
+            close()
+            moveTo(14.2f, 4.4f)
+            lineTo(14.2f, 7.8f)
+            lineTo(17.6f, 7.8f)
+            moveTo(9.4f, 11.2f)
+            lineTo(14.8f, 11.2f)
+            moveTo(9.4f, 14.2f)
+            lineTo(14.8f, 14.2f)
+            moveTo(9.4f, 17.2f)
+            lineTo(12.6f, 17.2f)
+        }
+    }
+
+    val Cookie: ImageVector by lazy {
+        thinIcon("Cookie") {
+            moveTo(12f, 4.4f)
+            arcTo(7.6f, 7.6f, 0f, isMoreThanHalf = true, isPositiveArc = true, 12f, 19.6f)
+            arcTo(7.6f, 7.6f, 0f, isMoreThanHalf = true, isPositiveArc = true, 12f, 4.4f)
+            moveTo(9.2f, 10.2f)
+            lineTo(9.2f, 10.3f)
+            moveTo(13.8f, 9.4f)
+            lineTo(13.8f, 9.5f)
+            moveTo(11.4f, 13.6f)
+            lineTo(11.4f, 13.7f)
+            moveTo(15.2f, 13.2f)
+            lineTo(15.2f, 13.3f)
+        }
+    }
+
     val Capture: ImageVector by lazy {
         thinIcon("Capture") {
             moveTo(5f, 8f)

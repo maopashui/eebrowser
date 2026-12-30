@@ -11,6 +11,8 @@ import android.os.Message
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.CookieManager
+import android.webkit.GeolocationPermissions
+import android.webkit.PermissionRequest
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebSettings
@@ -29,6 +31,8 @@ import com.ee.browser.feature.pagemode.PageTextModeController
 import com.ee.browser.feature.sniff.ResourceSniffer
 import com.ee.browser.feature.sniff.SniffedResource
 import com.ee.browser.feature.ua.UaManager
+import com.ee.browser.feature.cookie.ImportedCookieStore
+import com.ee.browser.feature.userscript.UserScriptStore
 import com.ee.browser.ui.theme.EeStr
 import org.json.JSONArray
 import org.json.JSONTokener
@@ -43,6 +47,8 @@ class WebViewManager(
     private val uaManager: UaManager,
     private val adBlockEngine: AdBlockEngine,
     private val nightModeController: NightModeController,
+    private val userScriptStore: UserScriptStore,
+    private val importedCookieStore: ImportedCookieStore,
 ) : BrowserController {
 
     private val elementMarkHelper = ElementMarkHelper(context)
@@ -121,6 +127,27 @@ class WebViewManager(
             fileChooserParams: WebChromeClient.FileChooserParams,
         ) -> Boolean
     )? = null
+
+    /** Invoked when a page requests HTML5 geolocation for [origin]. */
+    var onGeolocationPrompt: (
+        (
+            tabId: String,
+            origin: String,
+            callback: GeolocationPermissions.Callback,
+        ) -> Unit
+    )? = null
+
+    var onGeolocationHidePrompt: (() -> Unit)? = null
+
+    /** Invoked when a page requests camera, microphone, or other WebView resources. */
+    var onMediaPermissionRequest: (
+        (
+            tabId: String,
+            request: PermissionRequest,
+        ) -> Unit
+    )? = null
+
+    var onMediaPermissionCanceled: ((request: PermissionRequest) -> Unit)? = null
 
     /**
      * Site favicon from a real page visit. Caller owns [Bitmap] and should recycle
@@ -450,6 +477,7 @@ class WebViewManager(
             settings.mediaPlaybackRequiresUserGesture = false
             settings.allowContentAccess = true
             settings.allowFileAccess = true
+            settings.setGeolocationEnabled(true)
             settings.setSupportMultipleWindows(true)
             // Needed so gesture-triggered window.open (ad / share popups) reaches onCreateWindow.
             settings.javaScriptCanOpenWindowsAutomatically = true
@@ -483,10 +511,17 @@ class WebViewManager(
                     }
                     blocked
                 },
-                onPageStartedFilter = { view, url -> adBlockEngine.performScript(view, url) },
+                onBeforeMainFrameNavigation = { url ->
+                    importedCookieStore.applyForUrl(url, states[tabId]?.isPrivate == true)
+                },
+                onPageStartedFilter = { view, url ->
+                    importedCookieStore.applyForUrl(url, states[tabId]?.isPrivate == true)
+                    adBlockEngine.performScript(view, url)
+                },
                 onPageReady = { view, url ->
                     nightModeController.applyPageNightIfNeeded(view)
                     pageTextModeController.applyPageIfNeeded(view)
+                    userScriptStore.injectInto(view, url)
                     VideoNavHelper.installHooks(view)
                     PageZoomHelper.enable(view)
                     val privateSession = states[tabId]?.isPrivate == true
@@ -524,6 +559,28 @@ class WebViewManager(
                 },
                 onCloseWindow = {
                     onClosePopupWindow?.invoke(tabId)
+                },
+                onGeolocationPrompt = { origin, callback ->
+                    val handler = onGeolocationPrompt
+                    if (handler == null) {
+                        callback.invoke(origin, false, false)
+                    } else {
+                        handler(tabId, origin, callback)
+                    }
+                },
+                onGeolocationHidePrompt = {
+                    onGeolocationHidePrompt?.invoke()
+                },
+                onMediaPermissionRequest = { request ->
+                    val handler = onMediaPermissionRequest
+                    if (handler == null) {
+                        request.deny()
+                    } else {
+                        handler(tabId, request)
+                    }
+                },
+                onMediaPermissionCanceled = { request ->
+                    onMediaPermissionCanceled?.invoke(request)
                 },
             )
             setFindListener { activeMatchOrdinal, numberOfMatches, isDoneCounting ->
@@ -689,6 +746,7 @@ class WebViewManager(
             )
         }
         armSlowLoadHint(tabId)
+        importedCookieStore.applyForUrl(target, isPrivate)
         webView.loadUrl(target)
     }
 
@@ -848,6 +906,10 @@ class WebViewManager(
             }
         }
         armSlowLoadHint(tabId)
+        importedCookieStore.applyForUrl(
+            webView.url ?: states[tabId]?.url,
+            states[tabId]?.isPrivate == true,
+        )
         webView.reload()
     }
 

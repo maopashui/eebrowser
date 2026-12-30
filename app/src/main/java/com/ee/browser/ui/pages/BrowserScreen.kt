@@ -9,9 +9,12 @@ import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.provider.OpenableColumns
 import android.provider.Settings
 import android.view.View
 import android.view.ViewGroup
+import android.webkit.GeolocationPermissions
+import android.webkit.PermissionRequest
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebView
@@ -95,8 +98,12 @@ import com.ee.browser.feature.privacy.BrowsingDataCleaner
 import com.ee.browser.feature.privacy.PrivacySessionManager
 import com.ee.browser.feature.scan.BarcodeScanActivity
 import com.ee.browser.feature.tabs.TabManager
+import com.ee.browser.feature.cookie.CookieUrls
+import com.ee.browser.feature.cookie.ImportedCookieStore
 import com.ee.browser.feature.ua.UaManager
 import com.ee.browser.feature.ua.UaMode
+import com.ee.browser.feature.userscript.UserScriptStore
+import com.ee.browser.feature.userscript.UserScriptUrls
 import com.ee.browser.ui.components.AddressBar
 import com.ee.browser.ui.components.BrowserIconButton
 import com.ee.browser.ui.components.CaptureHintBar
@@ -111,6 +118,9 @@ import com.ee.browser.ui.components.ErrorPage
 import com.ee.browser.ui.components.ExternalAppSheet
 import com.ee.browser.ui.components.ElementMarkBar
 import com.ee.browser.ui.components.FindInPageBar
+import com.ee.browser.core.webview.WebMediaPermissions
+import com.ee.browser.ui.components.GeolocationHintBar
+import com.ee.browser.ui.components.MediaPermissionHintBar
 import com.ee.browser.ui.components.HomeSearchFlyOverlay
 import com.ee.browser.ui.components.OmniboxSuggestPage
 import com.ee.browser.ui.components.PageImageGallery
@@ -152,6 +162,40 @@ private enum class OverlayPanel {
 
 private const val TAB_SNAPSHOT_DEBOUNCE_MS = 450L
 private const val HISTORY_RECORD_DEBOUNCE_MS = 350L
+
+private data class PendingGeolocation(
+    val tabId: String,
+    val origin: String,
+    val callback: GeolocationPermissions.Callback,
+    val isPrivate: Boolean,
+)
+
+private data class PendingMediaPermission(
+    val tabId: String,
+    val origin: String,
+    val request: PermissionRequest,
+    val resources: List<String>,
+    val isPrivate: Boolean,
+)
+
+private fun geolocationHost(origin: String): String {
+    val host = runCatching { Uri.parse(origin).host }.getOrNull()
+    return host?.takeIf { it.isNotBlank() } ?: origin
+}
+
+private fun mediaGrantKey(origin: String, isPrivate: Boolean, tabId: String): String =
+    if (isPrivate) "private:$tabId:$origin" else origin
+
+private fun queryDisplayName(context: Context, uri: Uri): String? {
+    val cursor = context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+    cursor?.use {
+        if (it.moveToFirst()) {
+            val index = it.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+            if (index >= 0) return it.getString(index)
+        }
+    }
+    return uri.lastPathSegment
+}
 
 @Composable
 fun BrowserScreen(
@@ -237,6 +281,9 @@ private fun BrowserScreenContent(
     var pendingFileChooserParams by remember {
         mutableStateOf<WebChromeClient.FileChooserParams?>(null)
     }
+    var pendingGeolocation by remember { mutableStateOf<PendingGeolocation?>(null) }
+    var pendingMediaPermission by remember { mutableStateOf<PendingMediaPermission?>(null) }
+    val grantedMediaResources = remember { mutableMapOf<String, MutableSet<String>>() }
 
     val db = remember { EeDatabase.get(context) }
     val bookmarkIconStore = remember { BookmarkIconStore(context, db.bookmarkDao()) }
@@ -248,6 +295,10 @@ private fun BrowserScreenContent(
     val uaManager = remember { UaManager(context) }
     val adBlockEngine = remember { AdBlockEngine(context) }
     val nightModeController = remember { NightModeController() }
+    val userScriptStore = remember { UserScriptStore(context) }
+    val userScripts by userScriptStore.scripts.collectAsState()
+    val importedCookieStore = remember { ImportedCookieStore(context) }
+    val importedCookies by importedCookieStore.groups.collectAsState()
     val tabManager = remember { TabManager() }
     val tabSnapshotStore = remember { TabSnapshotStore(context) }
     val webStates = remember { mutableStateMapOf<String, TabWebState>() }
@@ -265,32 +316,50 @@ private fun BrowserScreenContent(
             context = context,
             onStateChanged = { state ->
                 webStates[state.tabId] = state
-                val title = when {
-                    state.isHome -> null
-                    state.title.isNotBlank() -> state.title
-                    else -> null
-                }
-                tabManager.updateMeta(
-                    id = state.tabId,
-                    title = when {
-                        state.isHome -> {
-                            if (!scanResults[state.tabId].isNullOrBlank()) {
-                                EeStr.value.scanResultTitle
-                            } else {
-                                val private =
-                                    tabManager.tabs.value.find { it.id == state.tabId }?.isPrivate == true
-                                if (private) "无痕标签页" else "主页"
+                val tab = tabManager.tabs.value.find { it.id == state.tabId }
+                if (tab?.isManagerTab == true) {
+                    val managerUrl = if (tab.isCookieManager) CookieUrls.TAB_URL else UserScriptUrls.TAB_URL
+                    if (!state.isHome && state.url.isNotBlank() && state.url != managerUrl) {
+                        tabManager.updateMeta(
+                            id = state.tabId,
+                            title = state.title.ifBlank { null },
+                            url = state.url,
+                            isHome = false,
+                            isScriptManager = false,
+                            isCookieManager = false,
+                        )
+                    }
+                } else {
+                    val title = when {
+                        state.isHome -> null
+                        state.title.isNotBlank() -> state.title
+                        else -> null
+                    }
+                    tabManager.updateMeta(
+                        id = state.tabId,
+                        title = when {
+                            state.isHome -> {
+                                if (!scanResults[state.tabId].isNullOrBlank()) {
+                                    EeStr.value.scanResultTitle
+                                } else {
+                                    val private = tab?.isPrivate == true
+                                    if (private) "无痕标签页" else "主页"
+                                }
                             }
-                        }
-                        else -> title
-                    },
-                    url = state.url,
-                    isHome = state.isHome,
-                )
+                            else -> title
+                        },
+                        url = state.url,
+                        isHome = state.isHome,
+                        isScriptManager = if (state.isHome) null else false,
+                        isCookieManager = if (state.isHome) null else false,
+                    )
+                }
             },
             uaManager = uaManager,
             adBlockEngine = adBlockEngine,
             nightModeController = nightModeController,
+            userScriptStore = userScriptStore,
+            importedCookieStore = importedCookieStore,
         )
     }
 
@@ -331,7 +400,7 @@ private fun BrowserScreenContent(
 
     val privacySessionManager = remember { PrivacySessionManager(webViewManager) }
     val browsingDataCleaner = remember {
-        BrowsingDataCleaner(context, webViewManager, historyRepository)
+        BrowsingDataCleaner(context, webViewManager, historyRepository, importedCookieStore)
     }
 
     fun refreshDefaultBrowserState() {
@@ -389,6 +458,136 @@ private fun BrowserScreenContent(
     ) {
         // Launch chooser whether granted or not; camera option only appears if permitted.
         launchPendingFileChooser()
+    }
+
+    fun hasLocationPermission(): Boolean {
+        val fine = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.ACCESS_FINE_LOCATION,
+        ) == PackageManager.PERMISSION_GRANTED
+        val coarse = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.ACCESS_COARSE_LOCATION,
+        ) == PackageManager.PERMISSION_GRANTED
+        return fine || coarse
+    }
+
+    fun finishGeolocation(allow: Boolean, retain: Boolean) {
+        val pending = pendingGeolocation ?: return
+        pendingGeolocation = null
+        pending.callback.invoke(pending.origin, allow, retain)
+    }
+
+    fun denyPendingGeolocation() {
+        finishGeolocation(allow = false, retain = false)
+    }
+
+    val locationPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions(),
+    ) { result ->
+        val granted = result[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
+            result[Manifest.permission.ACCESS_COARSE_LOCATION] == true ||
+            hasLocationPermission()
+        val pending = pendingGeolocation
+        if (pending == null) return@rememberLauncherForActivityResult
+        if (granted) {
+            finishGeolocation(allow = true, retain = !pending.isPrivate)
+        } else {
+            Toast.makeText(
+                context,
+                EeStr.value.geolocationPermissionDenied,
+                Toast.LENGTH_SHORT,
+            ).show()
+            finishGeolocation(allow = false, retain = false)
+        }
+    }
+
+    fun grantMediaRequest(pending: PendingMediaPermission, resources: List<String>) {
+        val grant = (resources + WebMediaPermissions.otherGrantable(pending.request)).distinct()
+        if (grant.isEmpty()) {
+            runCatching { pending.request.deny() }
+        } else {
+            runCatching { pending.request.grant(grant.toTypedArray()) }
+        }
+    }
+
+    fun rememberGrantedMedia(pending: PendingMediaPermission, resources: List<String>) {
+        if (pending.isPrivate || resources.isEmpty()) return
+        grantedMediaResources.getOrPut(mediaGrantKey(pending.origin, false, pending.tabId)) { mutableSetOf() }
+            .addAll(resources)
+    }
+
+    fun finishMediaPermission(allow: Boolean) {
+        val pending = pendingMediaPermission ?: return
+        pendingMediaPermission = null
+        if (!allow) {
+            runCatching { pending.request.deny() }
+            return
+        }
+        val grantable = WebMediaPermissions.grantableCapture(context, pending.resources)
+        if (grantable.isEmpty()) {
+            Toast.makeText(context, EeStr.value.mediaUi.denied, Toast.LENGTH_SHORT).show()
+            runCatching { pending.request.deny() }
+            return
+        }
+        rememberGrantedMedia(pending, grantable)
+        grantMediaRequest(pending, grantable)
+    }
+
+    fun denyPendingMediaPermission() {
+        finishMediaPermission(allow = false)
+    }
+
+    val mediaPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions(),
+    ) { _ ->
+        val pending = pendingMediaPermission ?: return@rememberLauncherForActivityResult
+        val grantable = WebMediaPermissions.grantableCapture(context, pending.resources)
+        if (grantable.isEmpty()) {
+            Toast.makeText(context, EeStr.value.mediaUi.denied, Toast.LENGTH_SHORT).show()
+            finishMediaPermission(allow = false)
+        } else {
+            finishMediaPermission(allow = true)
+        }
+    }
+
+    val scriptImportLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        val imported = runCatching {
+            val name = queryDisplayName(context, uri) ?: "imported.js"
+            val source = context.contentResolver.openInputStream(uri)?.use { input ->
+                input.bufferedReader().readText()
+            }.orEmpty()
+            if (source.isBlank()) error("empty")
+            userScriptStore.importSource(name, source)
+        }
+        if (imported.isSuccess) {
+            Toast.makeText(context, EeStr.value.scriptImported, Toast.LENGTH_SHORT).show()
+        } else {
+            Toast.makeText(context, EeStr.value.scriptImportFailed, Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    val cookieImportLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        val imported = runCatching {
+            val source = context.contentResolver.openInputStream(uri)?.use { input ->
+                input.bufferedReader().readText()
+            }.orEmpty()
+            if (source.isBlank()) error("empty")
+            val count = importedCookieStore.importText(source)
+            if (count <= 0) error("none")
+            count
+        }
+        if (imported.isSuccess) {
+            Toast.makeText(context, EeStr.value.cookieImported, Toast.LENGTH_SHORT).show()
+        } else {
+            Toast.makeText(context, EeStr.value.cookieImportFailed, Toast.LENGTH_SHORT).show()
+        }
     }
 
     fun requestDefaultBrowser() {
@@ -580,6 +779,59 @@ private fun BrowserScreenContent(
                 }
             }
         }
+        webViewManager.onGeolocationPrompt = { tabId, origin, callback ->
+            pendingGeolocation?.let { previous ->
+                previous.callback.invoke(previous.origin, false, false)
+            }
+            val privateTab = tabManager.tabs.value.find { it.id == tabId }?.isPrivate == true
+            pendingGeolocation = PendingGeolocation(
+                tabId = tabId,
+                origin = origin,
+                callback = callback,
+                isPrivate = privateTab,
+            )
+        }
+        webViewManager.onGeolocationHidePrompt = {
+            denyPendingGeolocation()
+        }
+        webViewManager.onMediaPermissionRequest = { tabId, request ->
+            val capture = WebMediaPermissions.requestedCapture(request)
+            val origin = request.origin?.toString().orEmpty()
+            val privateTab = tabManager.tabs.value.find { it.id == tabId }?.isPrivate == true
+            if (capture.isEmpty()) {
+                val others = WebMediaPermissions.otherGrantable(request)
+                if (others.isEmpty()) {
+                    request.deny()
+                } else {
+                    request.grant(others.toTypedArray())
+                }
+            } else {
+                val remembered = grantedMediaResources[mediaGrantKey(origin, privateTab, tabId)].orEmpty()
+                val rememberedGrant = capture.filter { it in remembered }
+                val canAutoGrant = rememberedGrant.containsAll(capture) &&
+                    WebMediaPermissions.grantableCapture(context, capture).containsAll(capture)
+                if (canAutoGrant) {
+                    val grant = (capture + WebMediaPermissions.otherGrantable(request)).distinct()
+                    request.grant(grant.toTypedArray())
+                } else {
+                    pendingMediaPermission?.let { previous ->
+                        runCatching { previous.request.deny() }
+                    }
+                    pendingMediaPermission = PendingMediaPermission(
+                        tabId = tabId,
+                        origin = origin,
+                        request = request,
+                        resources = capture,
+                        isPrivate = privateTab,
+                    )
+                }
+            }
+        }
+        webViewManager.onMediaPermissionCanceled = { request ->
+            if (pendingMediaPermission?.request === request) {
+                pendingMediaPermission = null
+            }
+        }
         webViewManager.onShowFileChooser = { callback, params ->
             pendingFilePathCallback?.onReceiveValue(null)
             pendingFilePathCallback = callback
@@ -618,6 +870,8 @@ private fun BrowserScreenContent(
     DisposableEffect(Unit) {
         onDispose {
             cancelPendingFileChooser()
+            denyPendingGeolocation()
+            denyPendingMediaPermission()
         }
     }
 
@@ -694,8 +948,11 @@ private fun BrowserScreenContent(
     val currentScanResult = scanResults[selectedTabId]
     val view = LocalView.current
     val showingScanResult = !currentScanResult.isNullOrBlank()
+    val showingScripts = currentTab?.isScriptManager == true
+    val showingCookies = currentTab?.isCookieManager == true
+    val showingManagerTab = showingScripts || showingCookies
     val immersiveBrowse = overlay == OverlayPanel.None &&
-        (!currentState.isHome || showingScanResult) &&
+        (!currentState.isHome || showingScanResult || showingManagerTab) &&
         fullscreenView == null
     val tabThemeColors = remember { mutableStateMapOf<String, Color>() }
     val pageThemeColor = tabThemeColors[selectedTabId]
@@ -804,10 +1061,12 @@ private fun BrowserScreenContent(
             tabManager.tabs.value.associate { it.id to it.useDesktopUa },
         )
         val active = tabManager.activeTab
-        if (active != null) {
+        if (active != null && active.isManagerTab) {
+            webViewManager.setActiveTab(active.id)
+        } else if (active != null) {
             webViewManager.ensureTab(active.id, active.isPrivate)
             webViewManager.setActiveTab(active.id)
-            if (!active.isHome && active.url.isNotBlank()) {
+            if (!active.isManagerTab && !active.isHome && active.url.isNotBlank()) {
                 webViewManager.obtainWebView(
                     tabId = active.id,
                     isPrivate = active.isPrivate,
@@ -825,6 +1084,14 @@ private fun BrowserScreenContent(
         onExternalUrlConsumed()
         val tab = tabManager.activeTab
         if (tab != null) {
+            if (tab.isManagerTab) {
+                tabManager.updateMeta(
+                    id = tab.id,
+                    isHome = false,
+                    isScriptManager = false,
+                    isCookieManager = false,
+                )
+            }
             webViewManager.ensureTab(tab.id, tab.isPrivate)
             webViewManager.setActiveTab(tab.id)
             webViewManager.loadUrl(url, settings.searchEngine.queryTemplate)
@@ -850,6 +1117,7 @@ private fun BrowserScreenContent(
     ) {
         if (!tabsReady) return@LaunchedEffect
         if (currentTab?.isPrivate == true) return@LaunchedEffect
+        if (currentTab?.isManagerTab == true) return@LaunchedEffect
         if (currentState.isHome || currentState.isLoading) return@LaunchedEffect
         if (currentState.url.isBlank()) return@LaunchedEffect
         delay(HISTORY_RECORD_DEBOUNCE_MS)
@@ -1028,6 +1296,9 @@ private fun BrowserScreenContent(
     }
 
     fun disposeTabResources(id: String, isPrivate: Boolean) {
+        if (pendingMediaPermission?.tabId == id) {
+            denyPendingMediaPermission()
+        }
         if (isPrivate) {
             privacySessionManager.onPrivateTabClosed(id)
         } else {
@@ -1035,12 +1306,21 @@ private fun BrowserScreenContent(
         }
         webStates.remove(id)
         scanResults.remove(id)
+        grantedMediaResources.keys.removeAll { it.startsWith("private:$id:") }
     }
 
     fun selectTab(id: String) {
         val tab = tabManager.select(id) ?: return
         closeFindInPage()
         closeMarkPicker()
+        if (pendingMediaPermission?.tabId != null && pendingMediaPermission?.tabId != id) {
+            denyPendingMediaPermission()
+        }
+        if (tab.isManagerTab) {
+            webViewManager.setActiveTab(tab.id)
+            isEditing = false
+            return
+        }
         webViewManager.ensureTab(tab.id, tab.isPrivate)
         webViewManager.setActiveTab(tab.id)
         if (!tab.isHome && tab.url.isNotBlank() && webViewManager.getWebView(tab.id) == null) {
@@ -1052,6 +1332,14 @@ private fun BrowserScreenContent(
     fun navigate(raw: String) {
         val tab = tabManager.activeTab ?: return
         scanResults.remove(tab.id)
+        if (tab.isManagerTab) {
+            tabManager.updateMeta(
+                id = tab.id,
+                isHome = false,
+                isScriptManager = false,
+                isCookieManager = false,
+            )
+        }
         webViewManager.ensureTab(tab.id, tab.isPrivate)
         webViewManager.setActiveTab(tab.id)
         webViewManager.loadUrl(raw, searchEngine.queryTemplate)
@@ -1060,6 +1348,77 @@ private fun BrowserScreenContent(
         closeMarkPicker()
         showTabs = false
         overlay = OverlayPanel.None
+    }
+
+    fun openScriptsTab() {
+        val existing = tabManager.tabs.value.firstOrNull { it.isScriptManager }
+        if (existing != null) {
+            selectTab(existing.id)
+            showTabs = false
+            overlay = OverlayPanel.None
+            showMenu = false
+            return
+        }
+        val opener = tabManager.activeTab
+        val result = tabManager.create(
+            private = opener?.isPrivate == true,
+            useDesktopUa = settings.uaMode == UaMode.Desktop,
+            startAsHome = false,
+            title = EeStr.value.scripts,
+            url = UserScriptUrls.TAB_URL,
+            isScriptManager = true,
+        )
+        result.evictedIds.forEach { (id, wasPrivate) ->
+            disposeTabResources(id, wasPrivate)
+        }
+        webViewManager.setActiveTab(result.tab.id)
+        showTabs = false
+        isEditing = false
+        overlay = OverlayPanel.None
+    }
+
+    fun openCookiesTab() {
+        val existing = tabManager.tabs.value.firstOrNull { it.isCookieManager }
+        if (existing != null) {
+            selectTab(existing.id)
+            showTabs = false
+            overlay = OverlayPanel.None
+            showMenu = false
+            return
+        }
+        val opener = tabManager.activeTab
+        val result = tabManager.create(
+            private = opener?.isPrivate == true,
+            useDesktopUa = settings.uaMode == UaMode.Desktop,
+            startAsHome = false,
+            title = EeStr.value.cookies,
+            url = CookieUrls.TAB_URL,
+            isCookieManager = true,
+        )
+        result.evictedIds.forEach { (id, wasPrivate) ->
+            disposeTabResources(id, wasPrivate)
+        }
+        webViewManager.setActiveTab(result.tab.id)
+        showTabs = false
+        isEditing = false
+        overlay = OverlayPanel.None
+    }
+
+    fun leaveManagerTabToHome() {
+        val tab = tabManager.activeTab ?: return
+        if (!tab.isManagerTab) return
+        tabManager.updateMeta(
+            id = tab.id,
+            title = if (tab.isPrivate) "无痕标签页" else "主页",
+            url = "",
+            isHome = true,
+            isScriptManager = false,
+            isCookieManager = false,
+        )
+        webViewManager.ensureTab(tab.id, tab.isPrivate)
+        webViewManager.setActiveTab(tab.id)
+        webViewManager.goHome()
+        isEditing = false
     }
 
     fun openScanResultTab(payload: String) {
@@ -1235,6 +1594,10 @@ private fun BrowserScreenContent(
             closeTab(tab.id)
             return true
         }
+        if (tab?.isManagerTab == true) {
+            leaveManagerTabToHome()
+            return true
+        }
         if (webViewManager.goBack()) return true
         if (!currentState.isHome) {
             webViewManager.goHome(allowReturnToPage = false)
@@ -1352,6 +1715,8 @@ private fun BrowserScreenContent(
             pageFullscreen -> pageFullscreen = false
             contextMenu != null -> contextMenu = null
             pendingExternalUri != null -> pendingExternalUri = null
+            pendingMediaPermission != null -> denyPendingMediaPermission()
+            pendingGeolocation != null -> denyPendingGeolocation()
             pendingDownload != null -> pendingDownload = null
             showSearchPicker -> showSearchPicker = false
             showExitConfirm -> showExitConfirm = false
@@ -1426,7 +1791,7 @@ private fun BrowserScreenContent(
         }
 
         // Home keeps a normal in-flow address bar.
-        if (overlay == OverlayPanel.None && currentState.isHome && currentScanResult.isNullOrBlank()) {
+        if (overlay == OverlayPanel.None && currentState.isHome && currentScanResult.isNullOrBlank() && !showingManagerTab) {
             AddressBar(
                 title = "",
                 url = currentState.url,
@@ -1452,24 +1817,31 @@ private fun BrowserScreenContent(
         }
 
         // Browse keeps the address bar in-flow.
-        if (overlay == OverlayPanel.None && !currentState.isHome) {
+        if (overlay == OverlayPanel.None && (!currentState.isHome || showingManagerTab)) {
             AddressBar(
                 title = when {
+                    showingScripts -> EeStr.value.scripts
+                    showingCookies -> EeStr.value.cookies
                     currentState.errorMessage != null ->
                         EeStr.value.pageLoadFailedTitle
                     currentState.title.isNotBlank() -> currentState.title
                     else -> currentState.url
                 },
-                url = currentState.url,
+                url = when {
+                    showingScripts -> UserScriptUrls.TAB_URL
+                    showingCookies -> CookieUrls.TAB_URL
+                    else -> currentState.url
+                },
                 isEditing = isEditing,
                 editText = editText,
-                sslState = when (currentState.sslState) {
-                    SslState.Secure -> SslDisplayState.Secure
-                    SslState.Insecure -> SslDisplayState.Insecure
-                    SslState.None -> SslDisplayState.None
+                sslState = when {
+                    showingManagerTab -> SslDisplayState.None
+                    currentState.sslState == SslState.Secure -> SslDisplayState.Secure
+                    currentState.sslState == SslState.Insecure -> SslDisplayState.Insecure
+                    else -> SslDisplayState.None
                 },
-                isLoading = currentState.isLoading,
-                loadingProgress = currentState.progress,
+                isLoading = !showingManagerTab && currentState.isLoading,
+                loadingProgress = if (showingManagerTab) 0f else currentState.progress,
                 isHomePage = false,
                 textMode = settings.textMode,
                 containerColor = if (chromeTone != null) chromeColor else Color.Unspecified,
@@ -1479,7 +1851,11 @@ private fun BrowserScreenContent(
                     closeFindInPage()
                     closeMarkPicker()
                     isEditing = true
-                    editText = currentState.url
+                    editText = when {
+                        showingScripts -> UserScriptUrls.TAB_URL
+                        showingCookies -> CookieUrls.TAB_URL
+                        else -> currentState.url
+                    }
                 },
                 onEditTextChange = { editText = it },
                 onSubmit = { navigate(it) },
@@ -1830,6 +2206,44 @@ private fun BrowserScreenContent(
                 }
                 OverlayPanel.None -> {
                     when {
+                        showingScripts && !isEditing -> {
+                            ScriptManagerPanel(
+                                scripts = userScripts,
+                                onImport = {
+                                    scriptImportLauncher.launch(
+                                        arrayOf(
+                                            "text/javascript",
+                                            "application/javascript",
+                                            "application/x-javascript",
+                                            "text/plain",
+                                            "*/*",
+                                        ),
+                                    )
+                                },
+                                onSave = { userScriptStore.upsert(it) },
+                                onToggle = { id, enabled -> userScriptStore.setEnabled(id, enabled) },
+                                onDelete = { userScriptStore.delete(it) },
+                                newDraft = { userScriptStore.newDraft() },
+                            )
+                        }
+                        showingCookies && !isEditing -> {
+                            CookieManagerPanel(
+                                groups = importedCookies,
+                                onImport = {
+                                    cookieImportLauncher.launch(
+                                        arrayOf(
+                                            "text/plain",
+                                            "application/json",
+                                            "*/*",
+                                        ),
+                                    )
+                                },
+                                onSave = { importedCookieStore.upsert(it) },
+                                onToggle = { id, enabled -> importedCookieStore.setEnabled(id, enabled) },
+                                onDelete = { importedCookieStore.delete(it) },
+                                newDraft = { importedCookieStore.newDraft() },
+                            )
+                        }
                         isEditing || isSearchFlying -> {
                             if (isEditing) {
                                 OmniboxSuggestPage(
@@ -1907,18 +2321,42 @@ private fun BrowserScreenContent(
                                 isPrivate = currentTab?.isPrivate == true,
                                 useDesktopUa = currentTab?.useDesktopUa == true,
                             )
+                            val reserveHintSlot = !hideBrowserChrome && (
+                                pendingMediaPermission != null ||
+                                    pendingGeolocation != null ||
+                                    (captureActive && captureTabId == selectedTabId) ||
+                                    (
+                                        currentState.slowLoadHint &&
+                                            (currentState.isLoading || currentState.awaitingFirstPaint)
+                                        )
+                                )
                             Box(modifier = Modifier.fillMaxSize()) {
                                 WebViewHost(
                                     webView = webView,
                                     onSwipeBack = { handleBrowseBack() },
                                     onSwipeForward = { webViewManager.goForward() },
                                     onPullRefresh = { webViewManager.reload() },
-                                    modifier = Modifier.fillMaxSize(),
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .padding(
+                                            bottom = if (reserveHintSlot) {
+                                                EeSpacing.HintBarHeight
+                                            } else {
+                                                0.dp
+                                            },
+                                        ),
                                 )
                                 if (currentState.awaitingFirstPaint && textModeHoldBitmap == null) {
                                     Box(
                                         modifier = Modifier
                                             .fillMaxSize()
+                                            .padding(
+                                                bottom = if (reserveHintSlot) {
+                                                    EeSpacing.HintBarHeight
+                                                } else {
+                                                    0.dp
+                                                },
+                                            )
                                             .background(EeColor.Background),
                                     )
                                 }
@@ -1936,7 +2374,58 @@ private fun BrowserScreenContent(
                                         )
                                     }
                                 }
-                                if (captureActive && captureTabId == selectedTabId && !hideBrowserChrome) {
+                                if (pendingMediaPermission != null && !hideBrowserChrome) {
+                                    val pending = pendingMediaPermission
+                                    if (pending != null) {
+                                        val host = geolocationHost(pending.origin)
+                                        MediaPermissionHintBar(
+                                            message = EeStr.value.mediaUi.message(
+                                                host,
+                                                WebMediaPermissions.wantsCamera(pending.resources),
+                                                WebMediaPermissions.wantsMicrophone(pending.resources),
+                                            ),
+                                            onAllow = {
+                                                val needed = WebMediaPermissions.androidPermissionsFor(pending.resources)
+                                                val missing = needed.filter { permission ->
+                                                    ContextCompat.checkSelfPermission(
+                                                        context,
+                                                        permission,
+                                                    ) != PackageManager.PERMISSION_GRANTED
+                                                }
+                                                if (missing.isEmpty()) {
+                                                    finishMediaPermission(allow = true)
+                                                } else {
+                                                    mediaPermissionLauncher.launch(missing.toTypedArray())
+                                                }
+                                            },
+                                            onDeny = { finishMediaPermission(allow = false) },
+                                            modifier = Modifier.align(Alignment.BottomCenter),
+                                        )
+                                    }
+                                } else if (pendingGeolocation != null && !hideBrowserChrome) {
+                                    val pending = pendingGeolocation
+                                    if (pending != null) {
+                                        GeolocationHintBar(
+                                            host = geolocationHost(pending.origin),
+                                            onAllow = {
+                                                if (hasLocationPermission()) {
+                                                    finishGeolocation(allow = true, retain = !pending.isPrivate)
+                                                } else {
+                                                    locationPermissionLauncher.launch(
+                                                        arrayOf(
+                                                            Manifest.permission.ACCESS_FINE_LOCATION,
+                                                            Manifest.permission.ACCESS_COARSE_LOCATION,
+                                                        ),
+                                                    )
+                                                }
+                                            },
+                                            onDeny = {
+                                                finishGeolocation(allow = false, retain = !pending.isPrivate)
+                                            },
+                                            modifier = Modifier.align(Alignment.BottomCenter),
+                                        )
+                                    }
+                                } else if (captureActive && captureTabId == selectedTabId && !hideBrowserChrome) {
                                     CaptureHintBar(
                                         recording = captureRecording,
                                         onDetails = { overlay = OverlayPanel.Capture },
@@ -1986,7 +2475,7 @@ private fun BrowserScreenContent(
                     BrowserMenuDrawer(
                         visible = showMenu,
                         isDesktopUa = currentTab?.useDesktopUa == true,
-                        pageSearchEnabled = !currentState.isHome,
+                        pageSearchEnabled = !currentState.isHome && !showingManagerTab,
                         textMode = settings.textMode,
                         onDismissRequest = { showMenu = false },
                         onAction = { action ->
@@ -2084,6 +2573,12 @@ private fun BrowserScreenContent(
                                         overlay = OverlayPanel.Sniffer
                                         webViewManager.collectPageResources { sniffResources = it }
                                     }
+                                }
+                                BrowserMenuAction.Scripts -> {
+                                    openScriptsTab()
+                                }
+                                BrowserMenuAction.Cookies -> {
+                                    openCookiesTab()
                                 }
                                 BrowserMenuAction.PageSource -> {
                                     if (!currentState.isHome) {
@@ -2240,7 +2735,7 @@ private fun BrowserScreenContent(
                         mode = if (showMenu) {
                             BottomToolbarMode.Menu(
                         isNightMode = settings.uiNightMode,
-                        pageActionsEnabled = !currentState.isHome,
+                        pageActionsEnabled = !currentState.isHome && !showingManagerTab,
                         onFavorite = {
                             showMenu = false
                             addFavorite(asShortcut = false)
@@ -2267,7 +2762,7 @@ private fun BrowserScreenContent(
                     )
                 } else {
                     BottomToolbarMode.Browse(
-                        canGoBack = currentState.canGoBack || !currentState.isHome || showingScanResult,
+                        canGoBack = currentState.canGoBack || !currentState.isHome || showingScanResult || showingManagerTab,
                         canGoForward = currentState.canGoForward,
                         tabCount = tabs.size.coerceAtLeast(1),
                         isPrivateTab = currentTab?.isPrivate == true,
@@ -2276,9 +2771,13 @@ private fun BrowserScreenContent(
                         onHome = {
                             showTabs = false
                             scanResults.remove(selectedTabId)
-                            webViewManager.setActiveTab(selectedTabId)
-                            webViewManager.goHome(allowReturnToPage = true)
-                            isEditing = false
+                            if (showingManagerTab) {
+                                leaveManagerTabToHome()
+                            } else {
+                                webViewManager.setActiveTab(selectedTabId)
+                                webViewManager.goHome(allowReturnToPage = true)
+                                isEditing = false
+                            }
                         },
                         onHomeLongClick = {
                             showTabs = false

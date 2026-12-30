@@ -2,10 +2,12 @@ package com.ee.browser.feature.privacy
 
 import android.content.Context
 import android.webkit.CookieManager
+import android.webkit.GeolocationPermissions
 import android.webkit.WebStorage
 import android.webkit.WebView
 import android.webkit.WebViewDatabase
 import com.ee.browser.core.webview.WebViewManager
+import com.ee.browser.feature.cookie.ImportedCookieStore
 import com.ee.browser.feature.history.HistoryRepository
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -27,6 +29,7 @@ class BrowsingDataCleaner(
     private val context: Context,
     private val webViewManager: WebViewManager,
     private val historyRepository: HistoryRepository,
+    private val importedCookieStore: ImportedCookieStore,
 ) {
     private val appContext = context.applicationContext
 
@@ -141,9 +144,11 @@ class BrowsingDataCleaner(
         }
         cookieManager.flush()
         runCatching { WebStorage.getInstance().deleteAllData() }
+        runCatching { GeolocationPermissions.getInstance().clearAll() }
         webViewManager.allWebViews().forEach { view ->
             runCatching { view.clearFormData() }
         }
+        importedCookieStore.reapplyAll()
     }
 
     suspend fun clearSelected(
